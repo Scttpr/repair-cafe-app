@@ -1,0 +1,26 @@
+node_modules
+/build
+/.svelte-kit
+/package
+.env
+.env.*
+!.env.example
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Migration data (contains personal data)
+/migration-output/
+
+# Database
+*.db
+*.sqlite
+
+# Coverage
+/coverage
+
+# Playwright
+/playwright-report
+/test-results
+
+# Sauvegardes locales (scripts/backup.sh)
+/backups/

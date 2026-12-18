@@ -1,0 +1,80 @@
+/**
+ * Seed initial : crée les paramètres par défaut et un utilisateur admin.
+ *
+ * Les valeurs ci-dessous sont des valeurs de départ génériques : après
+ * installation, configurez l'identité de votre association dans
+ * Admin > Paramètres (nom, adresse, email, SIRET/RNA pour les reçus
+ * fiscaux, lieu et horaires des séances par défaut...).
+ *
+ * Le seed est non destructif : il n'écrase jamais des paramètres
+ * existants (onConflictDoNothing). Il est donc sans risque de le
+ * relancer sur une base déjà configurée.
+ *
+ * Usage:
+ *   npm run db:seed
+ */
+
+import { db } from './index';
+import * as schema from './schema';
+
+const DEFAULT_SETTINGS = [
+	// Identité de l'association (pour les CERFA) — à configurer dans Admin > Paramètres
+	{ key: 'assoc_name', value: 'Repair Café' },
+	{ key: 'assoc_legal_name', value: '' },
+	{ key: 'assoc_address', value: '' },
+	{ key: 'assoc_zip', value: '' },
+	{ key: 'assoc_town', value: '' },
+	{ key: 'assoc_email', value: '' },
+	{ key: 'assoc_siret', value: '' },
+	{ key: 'assoc_rna', value: '' },
+
+	// CERFA
+	{ key: 'cerfa_prefix', value: 'RC' },
+	{ key: 'cerfa_next_number', value: '1' },
+
+	// Cotisation
+	{ key: 'default_membership_amount', value: '10.00' },
+	{ key: 'default_membership_duration_months', value: '12' },
+
+	// Séances
+	{ key: 'default_session_location', value: '' },
+	{ key: 'default_session_start', value: '14:00' },
+	{ key: 'default_session_end', value: '18:00' }
+];
+
+async function main() {
+	console.log('Seed de la base de données...\n');
+
+	// Paramètres (sans écraser l'existant)
+	console.log('Paramètres...');
+	for (const setting of DEFAULT_SETTINGS) {
+		await db.insert(schema.settings).values(setting).onConflictDoNothing();
+	}
+	console.log(`  ${DEFAULT_SETTINGS.length} paramètres vérifiés/créés.`);
+
+	// Utilisateur admin initial (si aucun utilisateur n'existe)
+	const existingUsers = await db.select().from(schema.users).limit(1);
+	if (existingUsers.length === 0) {
+		console.log('\nCréation du compte admin initial...');
+		const adminEmail = process.env.ADMIN_EMAIL || 'admin@repaircafe.local';
+		await db.insert(schema.users).values({
+			email: adminEmail,
+			name: 'Administrateur',
+			role: 'admin',
+			active: true
+		});
+		console.log(`  Admin créé : ${adminEmail}`);
+		console.log(`  Connectez-vous avec ce email pour recevoir un magic link.`);
+	} else {
+		console.log('\nDes utilisateurs existent déjà, pas de création admin.');
+	}
+
+	console.log('\nSeed terminé.');
+	await db.$client.end();
+	process.exit(0);
+}
+
+main().catch((err) => {
+	console.error('Erreur:', err);
+	process.exit(1);
+});

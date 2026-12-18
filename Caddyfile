@@ -1,0 +1,47 @@
+# Caddyfile — Repair Café
+#
+# Reverse proxy avec HTTPS automatique (Let's Encrypt / ZeroSSL) :
+# les certificats sont obtenus et renouvelés sans intervention.
+#
+# Variables d'environnement (définies dans .env, lues au démarrage) :
+#   DOMAIN            adresse du site. En production : le domaine public
+#                     (HTTPS automatique + redirection HTTP -> HTTPS).
+#                     En local : http://localhost (HTTP simple, sans
+#                     redirection). Défaut : http://localhost
+#   APP_UPSTREAM_PORT port de l'app sur le réseau docker (défaut : 3000 ;
+#                     5173 en développement)
+#
+# Pour recevoir les notifications d'expiration des certificats, ajoutez
+# dans un bloc d'options globales en tête de fichier :
+#   {
+#       email vous@example.org
+#   }
+
+{$DOMAIN:http://localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+
+	# HSTS uniquement sur les réponses HTTPS : ignoré par les navigateurs
+	# en http:// (utile pour les tests en local sur localhost).
+	@secure protocol https
+	header @secure Strict-Transport-Security "max-age=31536000"
+
+	reverse_proxy app:{$APP_UPSTREAM_PORT:3000} {
+		# Sonde active : Caddy cesse de router vers l'app si /healthz
+		# répond en erreur (app ou base indisponible).
+		health_uri /healthz
+		health_interval 30s
+		health_timeout 5s
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

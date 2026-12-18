@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/scttpr/repair-app#readme
+    about: Consulter le README et la documentation du projet
+  - name: Signaler une vulnérabilité de sécurité
+    url: https://github.com/scttpr/repair-app/security/advisories/new
+    about: Signalez les problèmes de sécurité de manière confidentielle (voir SECURITY.md)

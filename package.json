@@ -1,0 +1,67 @@
+{
+	"name": "repair-app",
+	"version": "1.0.0",
+	"description": "Application web de gestion associative pour Repair Cafés : membres, cotisations, séances, réparations, dons et reçus fiscaux. SvelteKit + PostgreSQL.",
+	"license": "AGPL-3.0-only",
+	"keywords": [
+		"repair-cafe",
+		"association",
+		"gestion-associative",
+		"sveltekit",
+		"postgresql",
+		"drizzle"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/scttpr/repair-app"
+	},
+	"engines": {
+		"node": ">=22"
+	},
+	"type": "module",
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"test:e2e": "playwright test",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate": "drizzle-kit migrate",
+		"db:push": "drizzle-kit push",
+		"db:studio": "drizzle-kit studio",
+		"db:seed": "tsx src/lib/server/db/seed.ts",
+		"db:import": "tsx scripts/import-data.ts"
+	},
+	"devDependencies": {
+		"@playwright/test": "^1.49.0",
+		"@sveltejs/adapter-node": "^5.2.0",
+		"@sveltejs/kit": "^2.15.0",
+		"@sveltejs/vite-plugin-svelte": "^5.0.0",
+		"@types/node": "^22.0.0",
+		"@types/nodemailer": "^8.0.2",
+		"@types/qrcode": "^1.5.6",
+		"autoprefixer": "^10.4.20",
+		"drizzle-kit": "^0.30.0",
+		"postcss": "^8.4.49",
+		"svelte": "^5.15.0",
+		"svelte-check": "^4.1.0",
+		"tailwindcss": "^3.4.17",
+		"tsx": "^4.19.0",
+		"typescript": "^5.7.0",
+		"vite": "^6.0.0",
+		"vitest": "^3.2.7"
+	},
+	"dependencies": {
+		"@oslojs/crypto": "^1.0.1",
+		"@oslojs/encoding": "^1.1.0",
+		"drizzle-orm": "^0.38.0",
+		"nodemailer": "^6.9.0",
+		"pdf-lib": "^1.17.1",
+		"postgres": "^3.4.0",
+		"qrcode": "^1.5.4",
+		"zod": "^3.24.0"
+	}
+}

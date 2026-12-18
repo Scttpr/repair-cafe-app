@@ -1,0 +1,21 @@
+[Unit]
+Description=Repair Café — stack applicative (docker compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+# Démarre la stack au boot du VPS. Les politiques restart: unless-stopped
+# de docker-compose gèrent les redémarrages à chaud ; cette unité gère le
+# démarrage après un reboot. Adapter WorkingDirectory au chemin réel du clone.
+# Sous Podman, remplacer docker.service par podman.service.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/repair-cafe/repair-cafe-app
+ExecStart=/usr/bin/docker compose up -d
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

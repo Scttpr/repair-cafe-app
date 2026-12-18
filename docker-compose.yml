@@ -1,0 +1,164 @@
+# Stack Repair Café — application + PostgreSQL + Caddy (HTTPS automatique).
+#
+#   Démarrage (type production) :  docker compose up -d --build
+#   Développement (hot reload) :   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#   Déploiement complet :          ./scripts/deploy.sh
+#                                    (backup -> build/pull -> migrations -> up)
+#
+# Seul Caddy expose des ports sur l'hôte (80/443) : l'app et PostgreSQL ne
+# sont joignables que depuis le réseau docker.
+#
+# Les migrations de schéma sont appliquées automatiquement par le service
+# one-shot `migrate` avant le démarrage de l'app (depends_on).
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-environment: &app-environment
+  NODE_ENV: production
+  DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans .env}@db:5432/repaircafe
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASS: ${SMTP_PASS:-}
+  SMTP_FROM: ${SMTP_FROM:-noreply@repaircafe.local}
+  # URL publique (liens des emails, QR codes) et ORIGIN, requis par
+  # adapter-node pour la protection CSRF. Doivent correspondre à l'URL
+  # servie par Caddy (https:// en production).
+  APP_URL: ${APP_URL:-http://localhost}
+  ORIGIN: ${APP_URL:-http://localhost}
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    # APP_IMAGE permet de déployer une image pré-construite (registry) au
+    # lieu de builder sur l'hôte — voir .env.example et la CI GitHub Actions.
+    image: ${APP_IMAGE:-repair-cafe-app:local}
+    init: true
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:3000/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    networks:
+      - repaircafe
+
+  # Migrations de schéma (one-shot) : s'exécute avant le démarrage de l'app.
+  # Utilise l'image `tools` (devDependencies incluses, dont drizzle-kit) car
+  # l'image de production allégée ne les contient pas.
+  # Autres tâches d'exploitation : docker compose run --rm migrate npm run db:seed
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: tools
+    image: ${TOOLS_IMAGE:-repair-cafe-app-tools:local}
+    command: npm run db:migrate
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    logging: *default-logging
+    networks:
+      - repaircafe
+
+  db:
+    image: postgres:16-alpine
+    # Pas de port exposé sur l'hôte : la base n'est joignable que depuis le
+    # réseau docker. Pour un accès psql local en dev, docker-compose.dev.yml
+    # rouvre le port 5432, ou utiliser `docker compose exec db psql -U postgres repaircafe`.
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans .env}
+      POSTGRES_DB: repaircafe
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    networks:
+      - repaircafe
+
+  # Reverse proxy : HTTPS automatique (Let's Encrypt/ZeroSSL, certificats
+  # renouvelés sans intervention), headers de sécurité, compression,
+  # sonde active sur /healthz. Seul point d'entrée exposé sur l'hôte.
+  # En Podman rootless (ports < 1024 non bindables), surcharger les ports
+  # via CADDY_HTTP_PORT / CADDY_HTTPS_PORT dans .env.
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+      - "${CADDY_HTTPS_PORT:-443}:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-http://localhost}
+      APP_UPSTREAM_PORT: ${APP_UPSTREAM_PORT:-3000}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    networks:
+      - repaircafe
+
+  # Mailpit pour intercepter les emails en dev (magic links) — profil dev :
+  # docker compose --profile dev up -d mailpit puis http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    logging: *default-logging
+    networks:
+      - repaircafe
+    profiles:
+      - dev
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  repaircafe:
+    driver: bridge
