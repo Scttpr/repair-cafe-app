@@ -37,8 +37,8 @@
 	},
 	"devDependencies": {
 		"@playwright/test": "^1.49.0",
-		"@sveltejs/adapter-node": "^5.2.0",
-		"@sveltejs/kit": "^2.15.0",
+		"@sveltejs/adapter-node": "^6.0.7",
+		"@sveltejs/kit": "^3.5.3",
 		"@sveltejs/vite-plugin-svelte": "^5.0.0",
 		"@types/node": "^22.0.0",
 		"@types/nodemailer": "^8.0.2",
