@@ -14,11 +14,11 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# --- Tools : migrations, seed, import (tâches one-shot d'exploitation) ---
+# --- Full : migrations, seed, import (tâches one-shot d'exploitation) ---
 # Image complète (devDependencies incluses : drizzle-kit, tsx) utilisée par
 # le service `migrate` de docker-compose et les commandes d'exploitation
 # (db:seed, db:import). L'image de production, allégée, ne les contient pas.
-FROM base AS tools
+FROM base AS full
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci

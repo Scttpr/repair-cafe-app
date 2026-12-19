@@ -58,14 +58,14 @@ jobs:
             ${{ steps.meta.outputs.image }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: "Image d'exploitation (target tools — migrations, seed)"
+      - name: "Image d'exploitation (target full — migrations, seed)"
         uses: docker/build-push-action@v6
         with:
           context: .
-          target: tools
+          target: full
           push: true
           tags: |
-            ${{ steps.meta.outputs.image }}-tools:latest
-            ${{ steps.meta.outputs.image }}-tools:${{ github.sha }}
+            ${{ steps.meta.outputs.image }}:full
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}-full
           cache-from: type=gha
           cache-to: type=gha,mode=max

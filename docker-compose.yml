@@ -65,15 +65,15 @@ services:
       - repaircafe
 
   # Migrations de schéma (one-shot) : s'exécute avant le démarrage de l'app.
-  # Utilise l'image `tools` (devDependencies incluses, dont drizzle-kit) car
+  # Utilise l'image `full` (devDependencies incluses, dont drizzle-kit) car
   # l'image de production allégée ne les contient pas.
   # Autres tâches d'exploitation : docker compose run --rm migrate npm run db:seed
   migrate:
     build:
       context: .
       dockerfile: Dockerfile
-      target: tools
-    image: ${TOOLS_IMAGE:-repair-cafe-app-tools:local}
+      target: full
+    image: ${TOOLS_IMAGE:-repair-cafe-app:full}
     command: npm run db:migrate
     environment: *app-environment
     depends_on:
