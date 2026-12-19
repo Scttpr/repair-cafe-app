@@ -14,6 +14,18 @@ import * as schema from '$lib/server/db/schema';
 import { formatCurrency, formatDate, formatCerfaRef, cerfaFilename } from '$lib/format';
 import { eq, sql } from 'drizzle-orm';
 
+/**
+ * Nettoie une chaîne pour l'encodage WinAnsi utilisé par les polices PDF
+ * standard. Intl.NumberFormat fr-FR produit une espace fine insécable
+ * (U+202F) avant le symbole €, que WinAnsi ne sait pas encoder.
+ */
+function sanitizeForPdf(text: string): string {
+	return text
+		.replace(/[\u202F\u00A0]/g, ' ') // espaces insécables → espace normale
+		.replace(/[\u2018\u2019]/g, "'") // apostrophes typographiques → apostrophe droite
+		.replace(/[\u201C\u201D]/g, '"'); // guillemets typographiques → guillemets droits
+}
+
 export interface CerfaData {
 	// Association
 	assocName: string;
@@ -140,12 +152,17 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	const gray = rgb(0.4, 0.4, 0.4);
 	const black = rgb(0, 0, 0);
 
+	// Helper de dessin qui sanitise le texte pour l'encodage WinAnsi
+	const drawText = (text: string, options: Parameters<typeof page.drawText>[1]) => {
+		page.drawText(sanitizeForPdf(text), options);
+	};
+
 	let y = height - 50;
 	const leftMargin = 50;
 	const rightMargin = width - 50;
 
 	// --- En-tête ---
-	page.drawText('REÇU FISCAL', {
+	drawText('REÇU FISCAL', {
 		x: leftMargin,
 		y,
 		size: 20,
@@ -153,7 +170,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 		color: primary
 	});
 	y -= 20;
-	page.drawText('(Article 200 du CGI — dons aux œuvres d\'intérêt général)', {
+	drawText('(Article 200 du CGI — dons aux œuvres d\'intérêt général)', {
 		x: leftMargin,
 		y,
 		size: 9,
@@ -164,7 +181,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 
 	// Numéro de reçu (registre)
 	const cerfaRef = formatCerfaRef(data.year, data.cerfaNumber);
-	page.drawText(`N° d'ordre : ${cerfaRef}`, {
+	drawText(`N° d'ordre : ${cerfaRef}`, {
 		x: rightMargin - 150,
 		y: height - 50,
 		size: 11,
@@ -182,7 +199,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	y -= 25;
 
 	// --- Association (organisme bénéficiaire) ---
-	page.drawText("L ORGANISME BÉNÉFICIAIRE", { x: leftMargin, y, size: 10, font: fontBold, color: primary });
+	drawText("L ORGANISME BÉNÉFICIAIRE", { x: leftMargin, y, size: 10, font: fontBold, color: primary });
 	y -= 16;
 
 	const assocLines = [
@@ -194,19 +211,19 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	];
 
 	for (const line of assocLines) {
-		page.drawText(line, { x: leftMargin, y, size: 10, font: fontRegular, color: black });
+		drawText(line, { x: leftMargin, y, size: 10, font: fontRegular, color: black });
 		y -= 14;
 	}
 	y -= 10;
 
-	page.drawText(
+	drawText(
 		"L'organisme certifie être un organisme d'intérêt général au sens des articles 200, 238 bis, 788 abuse et 975 du CGI.",
 		{ x: leftMargin, y, size: 8, font: fontRegular, color: gray }
 	);
 	y -= 25;
 
 	// --- Donateur ---
-	page.drawText('LE DONATEUR', { x: leftMargin, y, size: 10, font: fontBold, color: primary });
+	drawText('LE DONATEUR', { x: leftMargin, y, size: 10, font: fontBold, color: primary });
 	y -= 16;
 
 	const donorLines = [
@@ -216,13 +233,13 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	];
 
 	for (const line of donorLines) {
-		page.drawText(line, { x: leftMargin, y, size: 10, font: fontRegular, color: black });
+		drawText(line, { x: leftMargin, y, size: 10, font: fontRegular, color: black });
 		y -= 14;
 	}
 	y -= 15;
 
 	// --- Don ---
-	page.drawText('LE DON', { x: leftMargin, y, size: 10, font: fontBold, color: primary });
+	drawText('LE DON', { x: leftMargin, y, size: 10, font: fontBold, color: primary });
 	y -= 16;
 
 	const donationDateFr = formatDate(data.donationDate, 'long');
@@ -244,7 +261,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 
 	for (const line of donLines) {
 		if (line) {
-			page.drawText(line, { x: leftMargin, y, size: 10, font: fontRegular, color: black });
+			drawText(line, { x: leftMargin, y, size: 10, font: fontRegular, color: black });
 		}
 		y -= 14;
 	}
@@ -259,7 +276,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	});
 	y -= 20;
 
-	page.drawText('Fait à ' + data.assocTown + ', le ' + donationDateFr, {
+	drawText('Fait à ' + data.assocTown + ', le ' + donationDateFr, {
 		x: leftMargin,
 		y,
 		size: 10,
@@ -268,7 +285,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	});
 	y -= 30;
 
-	page.drawText('Signature et cachet de l\'organisme :', {
+	drawText('Signature et cachet de l\'organisme :', {
 		x: leftMargin,
 		y,
 		size: 9,
@@ -287,15 +304,15 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	});
 
 	// --- Pied de page ---
-	page.drawText(
+	drawText(
 		'Ce reçu est à conserver et à joindre à votre déclaration de revenus.',
 		{ x: leftMargin, y: 60, size: 8, font: fontRegular, color: gray }
 	);
-	page.drawText(
+	drawText(
 		'En cas de contrôle, l\'administration fiscale peut demander la justification du don.',
 		{ x: leftMargin, y: 48, size: 8, font: fontRegular, color: gray }
 	);
-	page.drawText(
+	drawText(
 		`Document généré par l'application de gestion ${data.assocName} — registre n° ${cerfaRef}`,
 		{ x: leftMargin, y: 36, size: 7, font: fontRegular, color: gray }
 	);

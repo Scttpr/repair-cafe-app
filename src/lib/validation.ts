@@ -154,7 +154,7 @@ export const inscriptionSchema = z.object({
 	notes: z.string().max(1000).optional()
 });
 
-export type InscriptionInput = z.infer<typeof inscriptionSchema>;
+export type InscriptionInput = z.input<typeof inscriptionSchema>;
 
 // ---------------------------------------------------------------------------
 // Accueil en permanence (formulaire public d'arrivée)
@@ -206,7 +206,7 @@ export const accueilSchema = z.object({
 	view: z.string().max(20).optional()
 });
 
-export type AccueilInput = z.infer<typeof accueilSchema>;
+export type AccueilInput = z.input<typeof accueilSchema>;
 
 // ---------------------------------------------------------------------------
 // Utilitaires
