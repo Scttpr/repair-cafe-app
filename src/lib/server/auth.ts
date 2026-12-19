@@ -172,6 +172,7 @@ export {
 	hasRole,
 	canManageMembers,
 	canManageFinances,
+	canReadFinances,
 	canManageSettings,
 	canRecordRepairs,
 	canDelete

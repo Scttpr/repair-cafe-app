@@ -9,10 +9,35 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Fuseau applicatif de référence pour les tests (cohérent avec le défaut
+  # de production, voir docker-compose.yml / .env.example / src/lib/dates.ts).
+  APP_TIMEZONE: Europe/Paris
+
 jobs:
   check:
     name: Checks, tests unitaires, build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/repaircafe
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/repaircafe_test
+    services:
+      # PostgreSQL 16 : crée la base repaircafe (POSTGRES_DB) ; la base
+      # repaircafe_test est créée dans une étape dédiée ci-dessous.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: repaircafe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,15 +47,94 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run check
+      - name: Client psql + base de test repaircafe_test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql "postgres://postgres:postgres@localhost:5432/postgres" -c "CREATE DATABASE repaircafe_test;"
+      - name: Migrations sur repaircafe et repaircafe_test (avant Vitest)
+        run: |
+          npx drizzle-kit migrate
+          DATABASE_URL="$TEST_DATABASE_URL" npx drizzle-kit migrate
       - run: npm run test
       - run: npm run build
+
+  # Tests e2e Playwright contre une app et un Mailpit éphémères :
+  # PostgreSQL et Mailpit en services du job, app adapter-node lancée
+  # directement sur le runner (node build), Chromium headless.
+  e2e:
+    name: Tests e2e (Playwright + Mailpit éphémères)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/repaircafe
+      E2E_BASE_URL: http://localhost:3000
+      E2E_MAILPIT_URL: http://localhost:8025
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: repaircafe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      # Mailpit intercepte les emails (magic links) : SMTP sur 1025,
+      # API/http sur 8025, tous deux publiés sur le runner.
+      mailpit:
+        image: axllent/mailpit:latest
+        ports:
+          - 1025:1025
+          - 8025:8025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Migrations de la base e2e
+        run: npx drizzle-kit migrate
+      - run: npm run build
+      - name: Démarrage de l'app éphémère (adapter-node) et attente de /healthz
+        run: |
+          nohup node build > /tmp/repair-cafe-app.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/healthz > /dev/null 2>&1; then
+              echo "App prête sur http://localhost:3000"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "ERREUR : l'app n'a pas répondu sur /healthz. Journal :" >&2
+          cat /tmp/repair-cafe-app.log >&2
+          exit 1
+        env:
+          NODE_ENV: production
+          PORT: "3000"
+          # Mailpit est joint sur le runner (ports publiés du service).
+          SMTP_HOST: localhost
+          SMTP_PORT: "1025"
+          SMTP_FROM: noreply@repaircafe.local
+          APP_URL: http://localhost:3000
+          ORIGIN: http://localhost:3000
+      - name: Installation de Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Tests Playwright
+        run: npx playwright test
 
   # Publication des images Docker sur GHCR à chaque push sur main.
   # Côté VPS, le déploiement utilise alors APP_IMAGE / TOOLS_IMAGE
   # (voir .env.example et scripts/deploy.sh).
   docker:
     name: Publication des images (GHCR)
-    needs: check
+    needs: [check, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

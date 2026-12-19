@@ -7,6 +7,7 @@ import { createMagicLink } from '$lib/server/auth';
 import { sendMagicLinkEmail } from '$lib/server/email';
 import { clientIp, rateLimiter } from '$lib/server/rate-limit';
 import { logger } from '$lib/server/logger';
+import { safeInternalPath } from '$lib/server/tokens';
 import type { Actions, PageServerLoad } from './$types';
 
 const emailSchema = z.string().email('Adresse email invalide').min(1, 'Email requis');
@@ -16,7 +17,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		redirect(303, '/admin');
 	}
 	return {
-		redirect: url.searchParams.get('redirect') || '/admin'
+		redirect: safeInternalPath(url.searchParams.get('redirect'))
 	};
 };
 
@@ -24,6 +25,7 @@ export const actions: Actions = {
 	request: async ({ request, getClientAddress }) => {
 		const formData = await request.formData();
 		const email = String(formData.get('email') || '').toLowerCase().trim();
+		const redirectTo = safeInternalPath(formData.get('redirect')?.toString() ?? null);
 
 		// Validation
 		const parsed = emailSchema.safeParse(email);
@@ -70,7 +72,7 @@ export const actions: Actions = {
 
 		// Envoyer l'email
 		try {
-			await sendMagicLinkEmail(email, token, user.name);
+			await sendMagicLinkEmail(email, token, user.name, redirectTo);
 		} catch (err) {
 			logger.error(`Échec envoi email de connexion à ${email}`, err);
 			return fail(500, {

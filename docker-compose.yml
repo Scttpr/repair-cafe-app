@@ -30,6 +30,16 @@ x-app-environment: &app-environment
   # servie par Caddy (https:// en production).
   APP_URL: ${APP_URL:-http://localhost}
   ORIGIN: ${APP_URL:-http://localhost}
+  # adapter-node derrière Caddy : Caddy ajoute l'en-tête X-Forwarded-For.
+  # ADDRESS_HEADER/XFF_DEPTH disent à adapter-node d'y lire l'IP du client
+  # en ne faisant confiance qu'au premier saut (Caddy) — sinon
+  # getClientAddress() verrait l'IP de Caddy pour tous les visiteurs
+  # (rate limiting et journaux faussés).
+  ADDRESS_HEADER: x-forwarded-for
+  XFF_DEPTH: "1"
+  # Fuseau horaire métier : todayStr() (src/lib/dates.ts) s'en sert pour
+  # la date du jour et les séances à venir. Défaut Europe/Paris.
+  APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
 
 services:
   app:

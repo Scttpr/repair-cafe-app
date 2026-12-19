@@ -9,10 +9,11 @@
  */
 
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import { db, type DbOrTx } from '$lib/server/db';
+import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { formatCurrency, formatDate, formatCerfaRef, cerfaFilename } from '$lib/format';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { recordAuditLog } from '$lib/server/audit';
 
 /**
  * Nettoie une chaîne pour l'encodage WinAnsi utilisé par les polices PDF
@@ -50,6 +51,7 @@ export interface CerfaData {
 
 	// Registre
 	cerfaNumber: number;
+	cerfaPrefix?: string;
 	year: number;
 }
 
@@ -62,13 +64,14 @@ export interface AssocSettings {
 	siret: string;
 	rna: string;
 	email: string;
+	cerfaPrefix?: string;
 }
 
 /**
  * Récupère les paramètres de l'association depuis la table settings.
  */
-export async function getAssocSettings(): Promise<AssocSettings> {
-	const rows = await db.select().from(schema.settings);
+export async function getAssocSettings(database: DbOrTx = db): Promise<AssocSettings> {
+	const rows = await database.select().from(schema.settings);
 	const map = new Map(rows.map((r) => [r.key, r.value || '']));
 
 	return {
@@ -79,7 +82,8 @@ export async function getAssocSettings(): Promise<AssocSettings> {
 		town: map.get('assoc_town') || '',
 		siret: map.get('assoc_siret') || '',
 		rna: map.get('assoc_rna') || '',
-		email: map.get('assoc_email') || ''
+		email: map.get('assoc_email') || '',
+		cerfaPrefix: map.get('cerfa_prefix') || ''
 	};
 }
 
@@ -88,13 +92,25 @@ export async function getAssocSettings(): Promise<AssocSettings> {
  * Utilise une séquence en base pour garantir l'unicité (registre légal).
  */
 async function assignCerfaNumber(year: number, database: DbOrTx = db): Promise<number> {
-	// Upsert de la séquence pour l'année
+	// Tient compte d'un registre existant, y compris s'il a été réimporté après
+	// la migration. L'upsert verrouille la ligne et sérialise les générations.
+	const [maxRow] = await database
+		.select({
+			maxNumber: sql<number>`coalesce(max(${schema.donations.cerfaNumber})::int, 0)`
+		})
+		.from(schema.donations)
+		.where(
+			sql`coalesce(${schema.donations.cerfaYear}, extract(year from ${schema.donations.donationDate})::int) = ${year}`
+		);
+	const maxNumber = maxRow?.maxNumber ?? 0;
 	const [row] = await database
 		.insert(schema.cerfaSequence)
-		.values({ year, lastNumber: 1 })
+		.values({ year, lastNumber: maxNumber + 1 })
 		.onConflictDoUpdate({
 			target: schema.cerfaSequence.year,
-			set: { lastNumber: sql`${schema.cerfaSequence.lastNumber} + 1` }
+			set: {
+				lastNumber: sql`greatest(${schema.cerfaSequence.lastNumber}, ${maxNumber}) + 1`
+			}
 		})
 		.returning({ lastNumber: schema.cerfaSequence.lastNumber });
 
@@ -131,6 +147,7 @@ export function buildCerfaData(
 			donationDate: donation.donationDate,
 			paymentMethod: donation.paymentMethod || 'especes',
 			cerfaNumber,
+			cerfaPrefix: settings.cerfaPrefix ?? '',
 			year
 		}
 	};
@@ -180,7 +197,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	y -= 30;
 
 	// Numéro de reçu (registre)
-	const cerfaRef = formatCerfaRef(data.year, data.cerfaNumber);
+	const cerfaRef = formatCerfaRef(data.year, data.cerfaNumber, data.cerfaPrefix);
 	drawText(`N° d'ordre : ${cerfaRef}`, {
 		x: rightMargin - 150,
 		y: height - 50,
@@ -217,7 +234,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	y -= 10;
 
 	drawText(
-		"L'organisme certifie être un organisme d'intérêt général au sens des articles 200, 238 bis, 788 abuse et 975 du CGI.",
+		"L'organisme certifie être un organisme d'intérêt général au sens des articles 200, 238 bis, 788 bis et 975 du CGI.",
 		{ x: leftMargin, y, size: 8, font: fontRegular, color: gray }
 	);
 	y -= 25;
@@ -321,58 +338,113 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	return Buffer.from(pdfBytes);
 }
 
-/**
- * Génère le reçu fiscal complet pour un don : attribue un numéro,
- * génère le PDF, met à jour le don en base.
- *
- * Les trois écritures (séquence, don) sont transactionnelles : si la
- * génération du PDF échoue, rien n'est persisté et le numéro n'est pas
- * brûlé dans le registre.
- */
-export async function generateCerfaForDonation(donationId: number): Promise<{
+export interface CerfaDocument {
 	cerfaNumber: number;
+	year: number;
+	data: CerfaData;
 	pdfBuffer: Buffer;
 	filename: string;
-}> {
-	// Récupérer le don
-	const [donation] = await db
+}
+
+function assertCerfaReady(data: CerfaData): void {
+	const missing: string[] = [];
+	if (!data.assocLegalName.trim()) missing.push("raison sociale de l'association");
+	if (!data.assocAddress.trim() || !data.assocZip.trim() || !data.assocTown.trim()) {
+		missing.push("adresse de l'association");
+	}
+	if (!data.assocSiret.trim() && !data.assocRna.trim()) missing.push('SIRET ou RNA');
+	if (!data.donorFirstname.trim() || !data.donorLastname.trim()) missing.push('nom du donateur');
+	if (!data.donorAddress.trim() || !data.donorZip.trim() || !data.donorTown.trim()) {
+		missing.push('adresse du donateur');
+	}
+	if (!Number.isFinite(data.amount) || data.amount <= 0) missing.push('montant du don');
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(data.donationDate)) missing.push('date du don');
+	if (missing.length > 0) {
+		throw new Error(`Informations requises avant génération du reçu : ${missing.join(', ')}`);
+	}
+}
+
+/** Génère une fois le reçu, avec verrou du don et snapshot dans la même transaction. */
+export async function generateCerfaForDonation(
+	donationId: number,
+	options: { actorUserId?: number | null; database?: DbOrTx } = {}
+): Promise<CerfaDocument> {
+	const database = options.database ?? db;
+	return withTransaction(database, async (tx) => {
+		const [donation] = await tx
+			.select()
+			.from(schema.donations)
+			.where(eq(schema.donations.id, donationId))
+			.limit(1)
+			.for('update');
+		if (!donation) throw new Error('Don introuvable');
+		if (donation.cerfaNumber !== null) {
+			throw new Error('Un reçu fiscal a déjà été généré pour ce don');
+		}
+
+		const settings = await getAssocSettings(tx);
+		const year = Number.parseInt(donation.donationDate.slice(0, 4), 10);
+		const cerfaNumber = await assignCerfaNumber(year, tx);
+		const { data } = buildCerfaData(donation, settings, cerfaNumber);
+		assertCerfaReady(data);
+		const pdfBuffer = await generateCerfaPdf(data);
+
+		const [updated] = await tx
+			.update(schema.donations)
+			.set({
+				cerfaNumber,
+				cerfaYear: year,
+				cerfaSnapshot: data,
+				cerfaGeneratedAt: new Date()
+			})
+			.where(and(eq(schema.donations.id, donationId), isNull(schema.donations.cerfaNumber)))
+			.returning({ id: schema.donations.id });
+		if (!updated) throw new Error('Le reçu a été généré concurremment pour ce don');
+
+		await recordAuditLog(
+			{
+				actorUserId: options.actorUserId,
+				action: 'cerfa.generated',
+				entityType: 'donation',
+				entityId: donationId,
+				metadata: { cerfaNumber, year }
+			},
+			tx
+		);
+
+		return {
+			cerfaNumber,
+			year,
+			data,
+			pdfBuffer,
+			filename: cerfaFilename(year, cerfaNumber, data.cerfaPrefix)
+		};
+	});
+}
+
+/** Recharge le snapshot immuable ; les anciens reçus sans snapshot restent lisibles. */
+export async function getCerfaDocument(
+	donationId: number,
+	database: DbOrTx = db
+): Promise<CerfaDocument> {
+	const [donation] = await database
 		.select()
 		.from(schema.donations)
 		.where(eq(schema.donations.id, donationId))
 		.limit(1);
+	if (!donation) throw new Error('Don introuvable');
+	if (donation.cerfaNumber === null) throw new Error('Reçu fiscal non généré pour ce don');
 
-	if (!donation) {
-		throw new Error('Don introuvable');
-	}
-
-	if (donation.cerfaNumber) {
-		throw new Error('Un reçu fiscal a déjà été généré pour ce don');
-	}
-
-	const settings = await getAssocSettings();
-	const year = parseInt(donation.donationDate.slice(0, 4), 10);
-
-	const { cerfaNumber, pdfBuffer } = await db.transaction(async (tx) => {
-		// Attribuer le numéro de registre
-		const cerfaNumber = await assignCerfaNumber(year, tx);
-
-		// Générer le PDF (pur, aucune écriture base)
-		const { data } = buildCerfaData(donation, settings, cerfaNumber);
-		const pdfBuffer = await generateCerfaPdf(data);
-
-		// Mettre à jour le don
-		await tx
-			.update(schema.donations)
-			.set({
-				cerfaNumber,
-				cerfaGeneratedAt: new Date()
-			})
-			.where(eq(schema.donations.id, donationId));
-
-		return { cerfaNumber, pdfBuffer };
-	});
-
-	const filename = cerfaFilename(year, cerfaNumber);
-
-	return { cerfaNumber, pdfBuffer, filename };
+	const data = donation.cerfaSnapshot
+		? (donation.cerfaSnapshot as CerfaData)
+		: buildCerfaData(donation, await getAssocSettings(database), donation.cerfaNumber).data;
+	const year = donation.cerfaYear ?? data.year;
+	const pdfBuffer = await generateCerfaPdf(data);
+	return {
+		cerfaNumber: donation.cerfaNumber,
+		year,
+		data,
+		pdfBuffer,
+		filename: cerfaFilename(year, donation.cerfaNumber, data.cerfaPrefix)
+	};
 }

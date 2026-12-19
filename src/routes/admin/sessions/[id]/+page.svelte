@@ -17,6 +17,8 @@
 	let repairFormOpen = $state(false);
 	let attendanceFormOpen = $state(false);
 	let tableFormOpen = $state(false);
+	let sessionFormOpen = $state(false);
+	let confirmSessionDelete = $state(false);
 	let loading = $state(false);
 
 	const resultLabels: Record<string, { label: string; class: string }> = {
@@ -76,7 +78,48 @@
 				{#if session.label}<p class="text-sm text-primary mt-1">{session.label}</p>{/if}
 			</div>
 		</div>
+		<div class="flex gap-2">
+			{#if data.permissions.recordRepairs}
+				<button type="button" class="btn-outline text-sm" onclick={() => (sessionFormOpen = !sessionFormOpen)}>
+					{sessionFormOpen ? 'Fermer' : 'Modifier'}
+				</button>
+			{/if}
+			{#if data.permissions.delete}
+				<button type="button" class="btn-danger text-sm" onclick={() => (confirmSessionDelete = true)}>Supprimer</button>
+			{/if}
+		</div>
 	</div>
+
+	{#if form?.error}<div class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700" role="alert">{form.error}</div>{/if}
+	{#if form?.updated}<div class="rounded-lg bg-green-50 border border-green-200 px-4 py-3 text-sm text-green-800" role="status">Séance mise à jour.</div>{/if}
+
+	{#if sessionFormOpen && data.permissions.recordRepairs}
+		<form method="POST" action="?/update" use:enhance class="card p-6 space-y-4">
+			<h2 class="text-xl font-black text-primary">Modifier la séance</h2>
+			<div>
+				<label for="session-date" class="label">Date</label>
+				<input type="date" id="session-date" name="date" required class="input" value={session.date} />
+			</div>
+			<div class="grid grid-cols-2 gap-4">
+				<div><label for="session-start" class="label">Début</label><input type="time" id="session-start" name="startTime" class="input" value={session.startTime ?? ''} /></div>
+				<div><label for="session-end" class="label">Fin</label><input type="time" id="session-end" name="endTime" class="input" value={session.endTime ?? ''} /></div>
+			</div>
+			<div><label for="session-location" class="label">Lieu</label><input id="session-location" name="location" class="input" value={session.location ?? ''} /></div>
+			<div><label for="session-label" class="label">Intitulé</label><input id="session-label" name="label" class="input" value={session.label ?? ''} /></div>
+			<div><label for="session-notes" class="label">Notes</label><textarea id="session-notes" name="notes" rows="3" class="input">{session.notes ?? ''}</textarea></div>
+			<button type="submit" class="btn-primary">Enregistrer la séance</button>
+		</form>
+	{/if}
+
+	{#if confirmSessionDelete && data.permissions.delete}
+		<form method="POST" action="?/delete" use:enhance class="card border-red-200 p-6 space-y-3">
+			<p class="text-sm text-red-700">Supprimer cette séance vide ? Toute séance avec réparations ou participations est protégée.</p>
+			<div class="flex gap-2">
+				<button type="submit" class="btn-danger">Confirmer la suppression</button>
+				<button type="button" class="btn-outline" onclick={() => (confirmSessionDelete = false)}>Annuler</button>
+			</div>
+		</form>
+	{/if}
 
 	<!-- Stats de la séance -->
 	<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -102,12 +145,14 @@
 	<div class="space-y-4">
 		<div class="flex items-center justify-between">
 			<h2 class="text-xl font-black text-primary">Tables / Postes</h2>
-			<button type="button" class="btn-outline text-sm" onclick={() => (tableFormOpen = !tableFormOpen)}>
-				{tableFormOpen ? 'Fermer' : '+ Nouvelle table'}
-			</button>
+			{#if data.permissions.recordRepairs}
+				<button type="button" class="btn-outline text-sm" onclick={() => (tableFormOpen = !tableFormOpen)}>
+					{tableFormOpen ? 'Fermer' : '+ Nouvelle table'}
+				</button>
+			{/if}
 		</div>
 
-		{#if tableFormOpen}
+		{#if tableFormOpen && data.permissions.recordRepairs}
 			<form
 				method="POST"
 				action="?/addTable"
@@ -170,7 +215,7 @@
 									<p class="text-xs text-primary/50 truncate">{table.notes}</p>
 								{/if}
 							</div>
-							{#if data.user?.role === 'admin' || data.user?.role === 'treasurer'}
+							{#if data.permissions.moderateSessions}
 								<form method="POST" action="?/deleteTable" use:enhance>
 									<input type="hidden" name="tableId" value={table.id} />
 									<button type="submit" class="text-primary/30 hover:text-red-500 p-1 shrink-0" aria-label="Supprimer la table">
@@ -199,7 +244,7 @@
 													<span class={tr.class}>{tr.label}</span>
 												{/if}
 												<!-- Retirer de la table -->
-												<form method="POST" action="?/assignTable" use:enhance class="inline">
+												{#if data.permissions.recordRepairs}<form method="POST" action="?/assignTable" use:enhance class="inline">
 													<input type="hidden" name="attendanceId" value={a.id} />
 													<input type="hidden" name="tableId" value="" />
 													<input type="hidden" name="tableRole" value="" />
@@ -208,7 +253,7 @@
 															<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
 														</svg>
 													</button>
-												</form>
+												</form>{/if}
 											</div>
 										</li>
 									{/each}
@@ -218,7 +263,7 @@
 							{/if}
 
 							<!-- Assigner un participant à cette table -->
-							{#if unassignedAttendances.length > 0}
+							{#if data.permissions.recordRepairs && unassignedAttendances.length > 0}
 								<form method="POST" action="?/assignTable" use:enhance class="mt-3 flex gap-2">
 									<input type="hidden" name="tableId" value={table.id} />
 									<select name="attendanceId" required class="input text-xs py-1 flex-1">
@@ -261,7 +306,7 @@
 													<span class="{r.class} text-xs">{r.label}</span>
 												{/if}
 												<!-- Retirer de la table -->
-												<form method="POST" action="?/assignRepairToTable" use:enhance class="inline">
+												{#if data.permissions.recordRepairs}<form method="POST" action="?/assignRepairToTable" use:enhance class="inline">
 													<input type="hidden" name="repairId" value={repair.id} />
 													<input type="hidden" name="tableId" value="" />
 													<button type="submit" class="text-primary/30 hover:text-red-500 p-0.5" aria-label="Retirer de la table">
@@ -269,7 +314,7 @@
 															<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
 														</svg>
 													</button>
-												</form>
+												</form>{/if}
 											</div>
 										</li>
 									{/each}
@@ -279,7 +324,7 @@
 							{/if}
 
 							<!-- Assigner une réparation à cette table -->
-							{#if unassignedRepairs.length > 0}
+							{#if data.permissions.recordRepairs && unassignedRepairs.length > 0}
 								<form method="POST" action="?/assignRepairToTable" use:enhance class="mt-3 flex gap-2">
 									<input type="hidden" name="tableId" value={table.id} />
 									<select name="repairId" required class="input text-xs py-1 flex-1">
@@ -298,9 +343,11 @@
 		{:else}
 			<div class="card p-6 text-center">
 				<p class="text-primary/40 text-sm">Aucune table configurée pour cette séance.</p>
-				<button type="button" class="text-primary hover:underline text-sm mt-2" onclick={() => (tableFormOpen = true)}>
-					Créer la première table
-				</button>
+				{#if data.permissions.recordRepairs}
+					<button type="button" class="text-primary hover:underline text-sm mt-2" onclick={() => (tableFormOpen = true)}>
+						Créer la première table
+					</button>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -310,13 +357,15 @@
 		<div class="lg:col-span-2 space-y-4">
 			<div class="flex items-center justify-between">
 				<h2 class="text-xl font-black text-primary">Réparations</h2>
-				<button type="button" class="btn-accent text-sm" onclick={() => (repairFormOpen = !repairFormOpen)}>
-					{repairFormOpen ? 'Fermer' : '+ Nouvelle réparation'}
-				</button>
+				{#if data.permissions.recordRepairs}
+					<button type="button" class="btn-accent text-sm" onclick={() => (repairFormOpen = !repairFormOpen)}>
+						{repairFormOpen ? 'Fermer' : '+ Nouvelle réparation'}
+					</button>
+				{/if}
 			</div>
 
 			<!-- Formulaire rapide réparation -->
-			{#if repairFormOpen}
+			{#if repairFormOpen && data.permissions.recordRepairs}
 				<form
 					method="POST"
 					action="?/addRepair"
@@ -445,7 +494,7 @@
 										{:else}
 											<span class="badge bg-primary-100 text-primary">En cours</span>
 										{/if}
-										{#if data.user?.role === 'admin' || data.user?.role === 'treasurer'}
+										{#if data.permissions.moderateSessions}
 											<form method="POST" action="?/deleteRepair" use:enhance>
 												<input type="hidden" name="repairId" value={repair.id} />
 												<button type="submit" class="text-primary/30 hover:text-red-500 p-1" aria-label="Supprimer">
@@ -464,9 +513,11 @@
 			{:else}
 				<div class="card p-8 text-center">
 					<p class="text-primary/40 text-sm">Aucune réparation enregistrée pour cette séance.</p>
-					<button type="button" class="text-primary hover:underline text-sm mt-2" onclick={() => (repairFormOpen = true)}>
-						Ajouter la première réparation
-					</button>
+					{#if data.permissions.recordRepairs}
+						<button type="button" class="text-primary hover:underline text-sm mt-2" onclick={() => (repairFormOpen = true)}>
+							Ajouter la première réparation
+						</button>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -475,12 +526,14 @@
 		<div class="space-y-4">
 			<div class="flex items-center justify-between">
 				<h2 class="text-xl font-black text-primary">Présents</h2>
-				<button type="button" class="btn-outline text-sm" onclick={() => (attendanceFormOpen = !attendanceFormOpen)}>
-					{attendanceFormOpen ? 'Fermer' : '+ Ajouter'}
-				</button>
+				{#if data.permissions.recordRepairs}
+					<button type="button" class="btn-outline text-sm" onclick={() => (attendanceFormOpen = !attendanceFormOpen)}>
+						{attendanceFormOpen ? 'Fermer' : '+ Ajouter'}
+					</button>
+				{/if}
 			</div>
 
-			{#if attendanceFormOpen}
+			{#if attendanceFormOpen && data.permissions.recordRepairs}
 				<form
 					method="POST"
 					action="?/addAttendance"
@@ -539,14 +592,14 @@
 										{/if}
 									</div>
 								</div>
-								<form method="POST" action="?/removeAttendance" use:enhance>
+								{#if data.permissions.recordRepairs}<form method="POST" action="?/removeAttendance" use:enhance>
 									<input type="hidden" name="attendanceId" value={a.id} />
 									<button type="submit" class="text-primary/30 hover:text-red-500 p-1" aria-label="Retirer">
 										<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 											<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
 										</svg>
 									</button>
-								</form>
+								</form>{/if}
 							</li>
 						{/each}
 					</ul>

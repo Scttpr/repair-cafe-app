@@ -1,14 +1,16 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { eq, asc } from 'drizzle-orm';
+import { and, eq, asc, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { canManageFinances } from '$lib/server/roles';
 import { donationSchema } from '$lib/validation';
 import { todayStr } from '$lib/dates';
+import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
+	assertAuthorized(locals.user, canManageFinances);
 	const preselectedMember = url.searchParams.get('member');
 
 	const activeMembers = await db
@@ -22,7 +24,7 @@ export const load: PageServerLoad = async ({ url }) => {
 			town: schema.members.town
 		})
 		.from(schema.members)
-		.where(eq(schema.members.status, 'active'))
+		.where(and(eq(schema.members.status, 'active'), isNull(schema.members.deletedAt)))
 		.orderBy(asc(schema.members.lastname));
 
 	let preselected: (typeof activeMembers)[0] | null = null;
@@ -63,6 +65,14 @@ export const actions: Actions = {
 		}
 
 		const data = parsed.data;
+		if (data.memberId) {
+			const [member] = await db
+				.select({ id: schema.members.id })
+				.from(schema.members)
+				.where(and(eq(schema.members.id, data.memberId), isNull(schema.members.deletedAt)))
+				.limit(1);
+			if (!member) return fail(404, { error: 'Membre introuvable ou archivé', values: raw });
+		}
 
 		const [donation] = await db
 			.insert(schema.donations)
@@ -80,6 +90,13 @@ export const actions: Actions = {
 				notes: data.notes
 			})
 			.returning({ id: schema.donations.id });
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'donation.created',
+			entityType: 'donation',
+			entityId: donation.id,
+			metadata: { memberId: data.memberId ?? null }
+		});
 
 		redirect(303, `/admin/donations/${donation.id}/cerfa`);
 	}

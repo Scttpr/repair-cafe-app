@@ -1,9 +1,14 @@
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, eq, sql, gte } from 'drizzle-orm';
-import type { PageServerLoad } from './$types';
+import { assertAuthorized, authorize } from '$lib/server/guards';
+import { canManageFinances, canReadFinances } from '$lib/server/roles';
+import { sendMembershipReminders } from '$lib/server/services/notifications';
+import { sendMembershipReminderEmail } from '$lib/server/email';
+import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
+	assertAuthorized(locals.user, canReadFinances);
 	const year = parseInt(url.searchParams.get('year') || new Date().getFullYear().toString(), 10);
 
 	const membershipsList = await db
@@ -49,4 +54,13 @@ export const load: PageServerLoad = async ({ url }) => {
 		years,
 		selectedYear: year
 	};
+};
+
+export const actions: Actions = {
+	sendReminders: async ({ locals }) => {
+		const denied = authorize(locals.user, canManageFinances);
+		if (denied) return denied;
+		const reminders = await sendMembershipReminders(sendMembershipReminderEmail);
+		return { success: true, reminders };
+	}
 };

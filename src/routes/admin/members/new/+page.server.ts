@@ -1,12 +1,14 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { canManageMembers } from '$lib/server/roles';
 import { memberSchema, memberFormInput } from '$lib/validation';
+import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
+	assertAuthorized(locals.user, canManageMembers);
 	return {};
 };
 
@@ -51,6 +53,12 @@ export const actions: Actions = {
 					validatedAt: data.status === 'active' ? new Date() : null
 				})
 				.returning({ id: schema.members.id });
+			await recordAuditLog({
+				actorUserId: locals.user!.id,
+				action: 'member.created',
+				entityType: 'member',
+				entityId: member.id
+			});
 
 			redirect(303, `/admin/members/${member.id}`);
 		} catch (err: unknown) {

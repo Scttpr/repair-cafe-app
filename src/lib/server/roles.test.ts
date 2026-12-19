@@ -3,6 +3,7 @@ import {
 	hasRole,
 	canManageMembers,
 	canManageFinances,
+	canReadFinances,
 	canManageSettings,
 	canRecordRepairs,
 	canModerateSessions,
@@ -52,6 +53,13 @@ describe('roles', () => {
 			expect(canManageFinances('treasurer')).toBe(true);
 			expect(canManageFinances('volunteer')).toBe(false);
 			expect(canManageFinances('viewer')).toBe(false);
+		});
+
+		it('canReadFinances : lecteur, treasurer et admin, jamais volunteer', () => {
+			expect(canReadFinances('admin')).toBe(true);
+			expect(canReadFinances('treasurer')).toBe(true);
+			expect(canReadFinances('viewer')).toBe(true);
+			expect(canReadFinances('volunteer')).toBe(false);
 		});
 
 		it('canManageSettings : admin uniquement', () => {

@@ -4,9 +4,16 @@ import * as schema from '$lib/server/db/schema';
 import { getSetting } from './settings';
 import { findMemberByEmail, getMembershipEnd, buildLookup } from './members';
 import { recordMembership } from './memberships';
-import { recordRepair, assignRepairer, removeRepair } from './repairs';
+import {
+	recordRepair,
+	assignRepairer,
+	removeRepair,
+	resolveCo2SavedKg,
+	updateRepair
+} from './repairs';
 import { getCapacity, registerAttendance, unregisterAttendance } from './attendances';
 import { eq } from 'drizzle-orm';
+import { todayStr } from '$lib/dates';
 
 beforeEach(async () => {
 	await truncateAllTables();
@@ -39,7 +46,7 @@ async function createSession(overrides: Partial<typeof schema.sessions.$inferIns
 		.insert(schema.sessions)
 		.values({
 			type: 'repair',
-			date: '2026-12-20',
+			date: todayStr(),
 			...overrides
 		})
 		.returning();
@@ -387,6 +394,34 @@ describe('recordMembership', () => {
 			.where(eq(schema.memberships.id, result.id));
 		expect(membership.year).toBe(2025);
 	});
+
+	it('refuse un membre archivé et une période invalide', async () => {
+		const archived = await createMember({ deletedAt: new Date() });
+		await expect(
+			recordMembership(
+				{
+					memberId: archived.id,
+					amount: 10,
+					startDate: '2026-01-01',
+					endDate: '2027-01-01'
+				},
+				testDb
+			)
+		).rejects.toThrow('archivé');
+		const member = await createMember({ email: 'valid@example.fr' });
+		await expect(
+			recordMembership(
+				{
+					memberId: member.id,
+					amount: 10,
+					startDate: '2027-01-01',
+					endDate: '2026-01-01'
+				},
+				testDb
+			)
+		).rejects.toThrow('Période');
+		expect(await testDb.select().from(schema.memberships)).toHaveLength(0);
+	});
 });
 
 // ---------------------------------------------------------------------------
@@ -440,6 +475,78 @@ describe('recordRepair', () => {
 		expect(repair.result).toBe('repaired');
 		expect(repair.weightKg).toBe('12.50');
 		expect(repair.repairerName).toBe('Jean Réparateur');
+	});
+});
+
+describe('recordRepair — cohérence des objets', () => {
+	it("refuse une table appartenant à une autre séance", async () => {
+		const session = await createSession();
+		const otherSession = await createSession({ startTime: '18:00' });
+		const [otherTable] = await testDb
+			.insert(schema.sessionTables)
+			.values({ sessionId: otherSession.id, name: 'Autre table' })
+			.returning();
+
+		await expect(
+			recordRepair(
+				{
+					sessionId: session.id,
+					tableId: otherTable.id,
+					objectDescription: 'Vélo'
+				},
+				testDb
+			)
+		).rejects.toThrow("n'appartient pas");
+		expect(await testDb.select().from(schema.repairs)).toHaveLength(0);
+	});
+
+	it('refuse un membre archivé', async () => {
+		const member = await createMember({ deletedAt: new Date() });
+		const session = await createSession();
+		await expect(
+			recordRepair({ memberId: member.id, sessionId: session.id, objectDescription: 'Vélo' }, testDb)
+		).rejects.toThrow('archivé');
+		expect(await testDb.select().from(schema.repairs)).toHaveLength(0);
+	});
+});
+
+describe('updateRepair et CO₂', () => {
+	it('met à jour le résultat, le poids, le CO₂ et la résolution', async () => {
+		const member = await createMember();
+		const session = await createSession();
+		const { id } = await recordRepair(
+			{ memberId: member.id, sessionId: session.id, objectDescription: 'Vélo', result: 'in_progress' },
+			testDb
+		);
+
+		expect(
+			await updateRepair(
+				id,
+				{
+					memberId: member.id,
+					sessionId: session.id,
+					objectDescription: 'Vélo électrique',
+					result: 'repaired',
+					resolutionNotes: 'Batterie remplacée',
+					weightKg: '12.50',
+					co2SavedKg: '30.00'
+				},
+				testDb
+			)
+		).toBe(true);
+		const [repair] = await testDb.select().from(schema.repairs).where(eq(schema.repairs.id, id));
+		expect(repair.objectDescription).toBe('Vélo électrique');
+		expect(repair.result).toBe('repaired');
+		expect(repair.resolutionNotes).toBe('Batterie remplacée');
+		expect(repair.weightKg).toBe('12.50');
+		expect(repair.co2SavedKg).toBe('30.00');
+	});
+
+	it('calcule le CO₂ avec le facteur configuré et préserve une valeur manuelle', async () => {
+		await testDb.insert(schema.settings).values({ key: 'co2_factor_kg_per_kg', value: '2.5' });
+		expect(await resolveCo2SavedKg('10', null, testDb)).toBe('25.00');
+		expect(await resolveCo2SavedKg('10', '7.25', testDb)).toBe('7.25');
+		expect(await resolveCo2SavedKg(null, null, testDb)).toBeNull();
 	});
 });
 
@@ -516,6 +623,20 @@ describe('removeRepair', () => {
 			.from(schema.repairs)
 			.where(eq(schema.repairs.id, id));
 		expect(repair).toBeUndefined();
+	});
+
+	it('ne supprime pas une réparation via une autre séance', async () => {
+		const session = await createSession();
+		const otherSession = await createSession({ startTime: '18:00' });
+		const { id } = await recordRepair(
+			{ sessionId: session.id, objectDescription: 'Vélo' },
+			testDb
+		);
+
+		expect(await removeRepair(id, testDb, otherSession.id)).toBe(false);
+		expect(await testDb.select().from(schema.repairs)).toHaveLength(1);
+		expect(await removeRepair(id, testDb, session.id)).toBe(true);
+		expect(await testDb.select().from(schema.repairs)).toHaveLength(0);
 	});
 });
 
@@ -684,6 +805,31 @@ describe('registerAttendance', () => {
 	});
 });
 
+describe('registerAttendance — concurrence', () => {
+	it('ne dépasse pas la jauge lorsque deux derniers inscrits arrivent ensemble', async () => {
+		const session = await createSession({ type: 'training', maxParticipants: 1 });
+		const first = await createMember({ email: 'first@example.fr' });
+		const second = await createMember({ email: 'second@example.fr' });
+
+		const results = await Promise.all(
+			[first, second].map((member) =>
+				testDb.transaction((tx) =>
+					registerAttendance({ sessionId: session.id, memberId: member.id }, tx)
+				)
+			)
+		);
+
+		expect(results.filter((result) => result.ok)).toHaveLength(1);
+		expect(results.filter((result) => !result.ok)).toHaveLength(1);
+		expect(
+			await testDb
+				.select()
+				.from(schema.attendances)
+				.where(eq(schema.attendances.sessionId, session.id))
+		).toHaveLength(1);
+	});
+});
+
 describe('unregisterAttendance', () => {
 	it('supprime une participation', async () => {
 		const session = await createSession();
@@ -703,5 +849,18 @@ describe('unregisterAttendance', () => {
 			.from(schema.attendances)
 			.where(eq(schema.attendances.sessionId, session.id));
 		expect(remaining.length).toBe(0);
+	});
+
+	it('ne supprime pas une participation via une autre séance', async () => {
+		const session = await createSession();
+		const otherSession = await createSession({ startTime: '18:00' });
+		const member = await createMember();
+		await registerAttendance({ sessionId: session.id, memberId: member.id }, testDb);
+		const [attendance] = await testDb.select().from(schema.attendances);
+
+		expect(await unregisterAttendance(attendance.id, testDb, otherSession.id)).toBe(false);
+		expect(await testDb.select().from(schema.attendances)).toHaveLength(1);
+		expect(await unregisterAttendance(attendance.id, testDb, session.id)).toBe(true);
+		expect(await testDb.select().from(schema.attendances)).toHaveLength(0);
 	});
 });

@@ -2,25 +2,31 @@ import { fail } from '@sveltejs/kit';
 import { eq, asc } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { canManageSettings } from '$lib/server/roles';
+import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals }) => {
-	// Seuls les admins accèdent aux paramètres
-	if (!locals.user || !canManageSettings(locals.user.role)) {
-		return {
-			forbidden: true as const,
-			settings: {
-				association: [],
-				cerfa: [],
-				membership: [],
-				session: []
-			},
-			users: []
-		};
-	}
+const EDITABLE_SETTINGS = new Set([
+	'assoc_name',
+	'assoc_legal_name',
+	'assoc_address',
+	'assoc_zip',
+	'assoc_town',
+	'assoc_email',
+	'assoc_siret',
+	'assoc_rna',
+	'cerfa_prefix',
+	'default_membership_amount',
+	'default_membership_duration_months',
+	'default_session_location',
+	'default_session_start',
+	'default_session_end',
+	'co2_factor_kg_per_kg'
+]);
 
+export const load: PageServerLoad = async ({ locals }) => {
+	assertAuthorized(locals.user, canManageSettings, 'Droits admin requis');
 	const settingsRows = await db.select().from(schema.settings).orderBy(asc(schema.settings.key));
 	const usersList = await db.select().from(schema.users).orderBy(asc(schema.users.name));
 
@@ -29,10 +35,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 		association: settingsRows.filter((s) => s.key.startsWith('assoc_')),
 		cerfa: settingsRows.filter((s) => s.key.startsWith('cerfa_')),
 		membership: settingsRows.filter((s) => s.key.startsWith('default_membership')),
-		session: settingsRows.filter((s) => s.key.startsWith('default_session'))
+		session: settingsRows.filter(
+			(s) => s.key.startsWith('default_session') || s.key === 'co2_factor_kg_per_kg'
+		)
 	};
 
-	return { settings, users: usersList, forbidden: false as const };
+	return { settings, users: usersList };
 };
 
 export const actions: Actions = {
@@ -44,10 +52,33 @@ export const actions: Actions = {
 		const updates: { key: string; value: string }[] = [];
 
 		for (const [key, value] of formData.entries()) {
-			if (key.startsWith('setting_')) {
-				const settingKey = key.replace('setting_', '');
-				updates.push({ key: settingKey, value: value.toString() });
+			if (!key.startsWith('setting_')) continue;
+			const settingKey = key.replace('setting_', '');
+			if (!EDITABLE_SETTINGS.has(settingKey)) {
+				return fail(400, { error: `Paramètre non éditable : ${settingKey}` });
 			}
+			const normalized = value.toString().trim();
+			if (
+				(settingKey === 'default_membership_amount' &&
+					(!Number.isFinite(Number(normalized)) || Number(normalized) <= 0)) ||
+				(settingKey === 'co2_factor_kg_per_kg' &&
+					(!Number.isFinite(Number(normalized)) || Number(normalized) < 0))
+			) {
+				return fail(400, { error: `Valeur numérique invalide pour ${settingKey}` });
+			}
+			if (
+				settingKey === 'default_membership_duration_months' &&
+				(!Number.isInteger(Number(normalized)) || Number(normalized) <= 0)
+			) {
+				return fail(400, { error: 'Durée d’adhésion invalide' });
+			}
+			if (
+				['default_session_start', 'default_session_end'].includes(settingKey) &&
+				!/^([01]\d|2[0-3]):[0-5]\d$/.test(normalized)
+			) {
+				return fail(400, { error: `Heure invalide pour ${settingKey}` });
+			}
+			updates.push({ key: settingKey, value: normalized });
 		}
 
 		for (const update of updates) {
@@ -59,6 +90,13 @@ export const actions: Actions = {
 					set: { value: update.value, updatedAt: new Date() }
 				});
 		}
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'settings.updated',
+			entityType: 'settings',
+			entityId: 'association',
+			metadata: { keys: updates.map((update) => update.key) }
+		});
 
 		return { success: true, settingsUpdated: true };
 	},

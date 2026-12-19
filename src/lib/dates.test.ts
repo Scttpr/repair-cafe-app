@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { todayStr, isoDate, addMonths } from './dates';
 
 describe('isoDate', () => {
@@ -14,15 +14,74 @@ describe('isoDate', () => {
 });
 
 describe('todayStr', () => {
-	it('retourne une date au format ISO YYYY-MM-DD', () => {
-		const result = todayStr();
-		expect(result).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+	beforeEach(() => {
+		// Horloge figée pour des tests déterministes de changement de date.
+		vi.useFakeTimers();
 	});
 
-	it('correspond à la date UTC actuelle', () => {
-		const now = new Date();
-		const expected = now.toISOString().split('T')[0];
-		expect(todayStr()).toBe(expected);
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllEnvs();
+	});
+
+	it('retourne une date au format ISO YYYY-MM-DD', () => {
+		vi.setSystemTime(new Date('2026-01-15T10:30:00Z'));
+		expect(todayStr()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+	});
+
+	it('utilise Europe/Paris par défaut quand APP_TIMEZONE est absente', () => {
+		vi.stubEnv('APP_TIMEZONE', '');
+		// 15/01 23:30 UTC = 16/01 00:30 à Paris : le jour a déjà changé à Paris.
+		vi.setSystemTime(new Date('2026-01-15T23:30:00Z'));
+		expect(todayStr()).toBe('2026-01-16');
+	});
+
+	it('suit le fuseau APP_TIMEZONE : minuit local, pas minuit UTC', () => {
+		vi.stubEnv('APP_TIMEZONE', 'Europe/Paris');
+		// Encore le 15 à Paris (23:59:59) alors que... même date UTC ici.
+		vi.setSystemTime(new Date('2026-01-15T22:59:59Z'));
+		expect(todayStr()).toBe('2026-01-15');
+		// 23:30 UTC = 00:30 le 16 à Paris : nouvelle date côté applicatif.
+		vi.setSystemTime(new Date('2026-01-15T23:30:00Z'));
+		expect(todayStr()).toBe('2026-01-16');
+	});
+
+	it('peut être en retard sur la date UTC (fuseau négatif)', () => {
+		vi.stubEnv('APP_TIMEZONE', 'America/New_York');
+		// 16/01 04:30 UTC = 15/01 23:30 à New York : l'app est encore au 15.
+		vi.setSystemTime(new Date('2026-01-16T04:30:00Z'));
+		expect(todayStr()).toBe('2026-01-15');
+	});
+
+	it('respecte le passage à l\'heure d\'été (Europe/Paris)', () => {
+		vi.stubEnv('APP_TIMEZONE', 'Europe/Paris');
+		// Nuit du 28 au 29/03/2026 : passage à l'heure d'été à 02:00.
+		// 29/03 23:30 UTC = 30/03 01:30 (heure d'été) : on est bien le 30.
+		vi.setSystemTime(new Date('2026-03-29T23:30:00Z'));
+		expect(todayStr()).toBe('2026-03-30');
+	});
+
+	it('respecte le passage à l\'heure d\'hiver (Europe/Paris)', () => {
+		vi.stubEnv('APP_TIMEZONE', 'Europe/Paris');
+		// Nuit du 24 au 25/10/2026 : retour à l'heure d'hiver à 03:00.
+		// 25/10 23:30 UTC = 26/10 00:30 (heure d'hiver) : on est bien le 26.
+		vi.setSystemTime(new Date('2026-10-25T23:30:00Z'));
+		expect(todayStr()).toBe('2026-10-26');
+	});
+
+	it('retombe sur Europe/Paris si APP_TIMEZONE est un fuseau invalide', () => {
+		vi.stubEnv('APP_TIMEZONE', 'Mars/Olympus');
+		vi.setSystemTime(new Date('2026-01-15T23:30:00Z'));
+		expect(todayStr()).toBe('2026-01-16');
+	});
+
+	it('ne dépend pas du fuseau de la machine hôte', () => {
+		// Quel que soit le TZ du process, c'est APP_TIMEZONE qui commande.
+		vi.stubEnv('APP_TIMEZONE', 'UTC');
+		vi.setSystemTime(new Date('2026-01-15T23:30:00Z'));
+		expect(todayStr()).toBe('2026-01-15');
+		vi.stubEnv('APP_TIMEZONE', 'Pacific/Kiritimati'); // UTC+14
+		expect(todayStr()).toBe('2026-01-16');
 	});
 });
 

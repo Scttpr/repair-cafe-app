@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
+import { BusinessRuleError } from './errors';
 
 export interface RecordMembershipInput {
 	memberId: number;
@@ -30,6 +31,28 @@ export async function recordMembership(
 	database: DbOrTx = db
 ): Promise<{ id: number }> {
 	return withTransaction(database, async (tx) => {
+		if (!Number.isFinite(input.amount) || input.amount <= 0) {
+			throw new BusinessRuleError('Montant de cotisation invalide', 400);
+		}
+		const start = new Date(`${input.startDate}T00:00:00Z`);
+		const end = new Date(`${input.endDate}T00:00:00Z`);
+		if (
+			Number.isNaN(start.getTime()) ||
+			Number.isNaN(end.getTime()) ||
+			start.toISOString().slice(0, 10) !== input.startDate ||
+			end.toISOString().slice(0, 10) !== input.endDate ||
+			input.endDate <= input.startDate
+		) {
+			throw new BusinessRuleError('Période de cotisation invalide', 400);
+		}
+		const [member] = await tx
+			.select({ id: schema.members.id })
+			.from(schema.members)
+			.where(and(eq(schema.members.id, input.memberId), isNull(schema.members.deletedAt)))
+			.limit(1)
+			.for('update');
+		if (!member) throw new BusinessRuleError('Membre introuvable ou archivé', 404);
+
 		const year = input.year ?? parseInt(input.startDate.slice(0, 4), 10);
 
 		const [membership] = await tx

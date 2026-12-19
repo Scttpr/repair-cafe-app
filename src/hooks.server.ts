@@ -6,6 +6,7 @@ import {
 	setSessionTokenCookie,
 	deleteSessionTokenCookie
 } from '$lib/server/auth';
+import { safeInternalPath } from '$lib/server/tokens';
 
 // Charge la session utilisateur depuis le cookie
 const handleSession: Handle = async ({ event, resolve }) => {
@@ -39,11 +40,12 @@ const handleProtection: Handle = async ({ event, resolve }) => {
 	const isAdminRoute = url.pathname.startsWith('/admin');
 
 	if (isAdminRoute && !event.locals.user) {
-		redirect(303, `/login?redirect=${encodeURIComponent(url.pathname)}`);
+		const destination = `${url.pathname}${url.search}`;
+		redirect(303, `/login?redirect=${encodeURIComponent(destination)}`);
 	}
 
 	if (url.pathname === '/login' && event.locals.user) {
-		redirect(303, '/admin');
+		redirect(303, safeInternalPath(url.searchParams.get('redirect')));
 	}
 
 	return resolve(event);

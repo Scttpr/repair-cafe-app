@@ -1,16 +1,21 @@
 import { error, fail } from '@sveltejs/kit';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { assertAuthorized, authorize } from '$lib/server/guards';
+import { authorize } from '$lib/server/guards';
 import { canRecordRepairs } from '$lib/server/roles';
-import { assignRepairer } from '$lib/server/services/repairs';
-import { repairAssignSchema } from '$lib/validation';
+import {
+	assignRepairer,
+	resolveCo2SavedKg,
+	updateRepair
+} from '$lib/server/services/repairs';
+import { BusinessRuleError } from '$lib/server/services/errors';
+import { getSetting } from '$lib/server/services/settings';
+import { recordAuditLog } from '$lib/server/audit';
+import { firstError, repairAssignSchema, repairDetailsSchema } from '$lib/validation';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params, locals }) => {
-	assertAuthorized(locals.user, canRecordRepairs);
-
+export const load: PageServerLoad = async ({ params }) => {
 	const repairId = parseInt(params.id, 10);
 	if (isNaN(repairId)) error(404, 'Réparation introuvable');
 
@@ -26,6 +31,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			co2SavedKg: schema.repairs.co2SavedKg,
 			repairerMemberId: schema.repairs.repairerMemberId,
 			repairerName: schema.repairs.repairerName,
+			tableId: schema.repairs.tableId,
 			resolutionNotes: schema.repairs.resolutionNotes,
 			notes: schema.repairs.notes,
 			createdAt: schema.repairs.createdAt,
@@ -55,7 +61,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			role: schema.members.role
 		})
 		.from(schema.members)
-		.where(eq(schema.members.status, 'active'))
+		.where(and(eq(schema.members.status, 'active'), isNull(schema.members.deletedAt)))
 		.orderBy(asc(schema.members.lastname));
 
 	// Filtrer côté serveur sur les rôles habilités à réparer
@@ -63,13 +69,100 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		['volunteer', 'board', 'admin'].includes(m.role)
 	);
 
+	const sessions = await db
+		.select()
+		.from(schema.sessions)
+		.where(eq(schema.sessions.type, 'repair'))
+		.orderBy(desc(schema.sessions.date), asc(schema.sessions.startTime))
+		.limit(100);
+	const tables = await db
+		.select({
+			id: schema.sessionTables.id,
+			sessionId: schema.sessionTables.sessionId,
+			name: schema.sessionTables.name
+		})
+		.from(schema.sessionTables)
+		.innerJoin(schema.sessions, eq(schema.sessionTables.sessionId, schema.sessions.id))
+		.where(eq(schema.sessions.type, 'repair'))
+		.orderBy(asc(schema.sessionTables.name));
+
 	return {
 		repair,
-		repairers: availableRepairers
+		repairers: availableRepairers,
+		members: repairers,
+		sessions,
+		tables,
+		co2Factor: await getSetting('co2_factor_kg_per_kg', '1')
 	};
 };
 
+function formValue(formData: FormData, key: string): string | null {
+	const value = formData.get(key)?.toString().trim();
+	return value ? value : null;
+}
+
 export const actions: Actions = {
+	update: async ({ request, params, locals }) => {
+		const denied = authorize(locals.user, canRecordRepairs);
+		if (denied) return denied;
+		const repairId = Number(params.id);
+		if (!Number.isInteger(repairId) || repairId <= 0) error(404, 'Réparation introuvable');
+		const formData = await request.formData();
+		const raw = {
+			objectDescription: formValue(formData, 'objectDescription') ?? '',
+			category: formValue(formData, 'category'),
+			memberId: formValue(formData, 'memberId'),
+			sessionId: formValue(formData, 'sessionId'),
+			tableId: formValue(formData, 'tableId'),
+			breakageDescription: formValue(formData, 'breakageDescription'),
+			result: formValue(formData, 'result'),
+			resolutionNotes: formValue(formData, 'resolutionNotes'),
+			weightKg: formValue(formData, 'weightKg'),
+			co2SavedKg: formValue(formData, 'co2SavedKg'),
+			repairerName: formValue(formData, 'repairerName'),
+			notes: formValue(formData, 'notes')
+		};
+		const parsed = repairDetailsSchema.safeParse(raw);
+		if (!parsed.success) return fail(400, { error: firstError(parsed), values: raw });
+		const data = parsed.data;
+
+		try {
+			const weightKg = data.weightKg?.toString() ?? null;
+			const co2SavedKg = await resolveCo2SavedKg(
+				weightKg,
+				data.co2SavedKg?.toString() ?? null
+			);
+			const updated = await updateRepair(repairId, {
+				sessionId: data.sessionId ?? null,
+				memberId: data.memberId ?? null,
+				tableId: data.tableId ?? null,
+				objectDescription: data.objectDescription,
+				category: data.category ?? null,
+				breakageDescription: data.breakageDescription ?? null,
+				result: data.result ?? null,
+				resolutionNotes: data.resolutionNotes ?? null,
+				weightKg,
+				co2SavedKg,
+				repairerName: data.repairerName ?? null,
+				notes: data.notes ?? null
+			});
+			if (!updated) error(404, 'Réparation introuvable');
+			await recordAuditLog({
+				actorUserId: locals.user!.id,
+				action: 'repair.updated',
+				entityType: 'repair',
+				entityId: repairId,
+				metadata: { sessionId: data.sessionId ?? null, tableId: data.tableId ?? null }
+			});
+			return { success: true, updated: true };
+		} catch (cause) {
+			if (cause instanceof BusinessRuleError) {
+				return fail(cause.status, { error: cause.message, values: raw });
+			}
+			throw cause;
+		}
+	},
+
 	assign: async ({ request, params, locals }) => {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
@@ -90,7 +183,14 @@ export const actions: Actions = {
 
 		const { repairerMemberId, repairerName } = parsed.data;
 
-		await assignRepairer(repairId, { repairerMemberId, repairerName });
+		try {
+			await assignRepairer(repairId, { repairerMemberId, repairerName });
+		} catch (cause) {
+			if (cause instanceof BusinessRuleError) {
+				return fail(cause.status, { error: cause.message });
+			}
+			throw cause;
+		}
 
 		return { success: true, assigned: true };
 	}

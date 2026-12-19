@@ -1,242 +1,596 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { addMonths, todayStr } from '$lib/dates';
 import { normName } from '$lib/text';
-import type { AccueilInput } from '$lib/validation';
-import { findMemberByEmail, getMembershipEnd, type Member } from './members';
+import type { AccueilInput, ArrivalValidationInput } from '$lib/validation';
+import { hashOpaqueToken } from '$lib/server/tokens';
+import { createArrivalToken } from '$lib/server/arrival-tokens';
+import { recordAuditLog } from '$lib/server/audit';
+import {
+	canManageFinances,
+	canManageMembers,
+	canRecordRepairs,
+	type Role
+} from '$lib/server/roles';
+import { getMembershipEnd } from './members';
 import { getSetting } from './settings';
 import { recordMembership } from './memberships';
 import { recordRepair } from './repairs';
 import { BusinessRuleError } from './errors';
 
-/** Récapitulatif affiché après une arrivée enregistrée via /accueil. */
-export interface AccueilRecap {
-	firstname: string;
-	lastname: string;
-	email: string;
-	isNew: boolean;
-	cotisationAdded: boolean;
-	cotisationAmount: number | null;
-	membershipEndsAt: string | null;
-	don: { amount: number; cerfaNumber: number | null; cerfaEmailSent: boolean } | null;
-	objectDescription: string;
-	category: string | null;
-	sessionDate: string | null;
-	sessionLocation: string | null;
-	repairId: number;
-	repairQrCodeDataUrl: string;
+const ARRIVAL_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface CreatedArrivalRequest {
+	ok: true;
+	requestId: number;
+	token: string;
+	expiresAt: Date;
+	sessionId: number | null;
+	duplicate: boolean;
 }
 
-export type RegisterArrivalResult =
-	| {
-			ok: true;
-			member: Member;
-			isNew: boolean;
-			cotisationAdded: boolean;
-			cotisationAmount: number | null;
-			membershipEndsAt: string | null;
-			donationId: number | null;
-			donAmount: number | null;
-			repairId: number;
-			todaySession: typeof schema.sessions.$inferSelect | null;
-	  }
-	| { ok: false; error: string };
+export type CreateArrivalResult =
+	| CreatedArrivalRequest
+	| { ok: false; error: string; status: number };
 
 /**
- * Enregistre une arrivée à la permanence : identifie ou crée le membre,
- * encaisse la cotisation si nécessaire, enregistre le don optionnel,
- * crée la fiche objet et pointe la présence — le tout dans une seule
- * transaction (une erreur métier annule tout).
- *
- * Le reçu fiscal et l'email sont volontairement hors de cette transaction :
- * ils sont générés par l'appelant après commit (non bloquants).
- *
- * Règle anti-usurpation : tout est re-dérivé depuis email + nom, le client
- * ne fournit jamais d'identifiant de membre.
+ * Enregistre uniquement une demande en attente. Aucune fiche membre, cotisation,
+ * donation, réparation ou présence n'est créée avant la validation authentifiée.
  */
-export async function registerArrival(
+export async function createArrivalRequest(
 	data: AccueilInput,
 	database: DbOrTx = db
-): Promise<RegisterArrivalResult> {
-	const today = todayStr();
-	const year = parseInt(today.slice(0, 4), 10);
-
-	// Si on nous passe une transaction externe, on laisse BusinessRuleError
-	// se propager pour que l'appelant puisse rollback. Sinon on crée notre
-	// propre transaction et on convertit l'erreur métier en résultat.
-	const isOwnTransaction = database === db;
+): Promise<CreateArrivalResult> {
+	const clientRequestId = data.clientRequestId;
+	const expiresAt = new Date(Date.now() + ARRIVAL_TTL_MS);
 
 	try {
-		return await withTransaction(database, async (tx): Promise<RegisterArrivalResult> => {
-			// --- 1. Identifier / créer le membre -----------------------------
-			let member = await findMemberByEmail(data.email, tx);
-			let isNew = false;
-
-			if (member) {
-				if (normName(member.lastname) !== normName(data.lastname)) {
-					throw new BusinessRuleError(
-						"Ce email est déjà associé à un autre nom. Vérifiez votre saisie ou adressez-vous à l'accueil."
-					);
-				}
-			} else {
-				if (!data.firstname) {
-					throw new BusinessRuleError('Prénom requis pour créer votre fiche.');
-				}
-				const [created] = await tx
-					.insert(schema.members)
-					.values({
-						firstname: data.firstname,
-						lastname: data.lastname.toUpperCase(),
-						email: data.email,
-						phoneMobile: data.phoneMobile ?? null,
-						address: data.address ?? null,
-						zip: data.zip ?? null,
-						town: data.town ?? null,
-						status: 'draft',
-						consentEmail: data.consentEmail,
-						notes: "Fiche créée via le formulaire d'accueil"
-					})
-					.returning();
-				member = created;
-				isNew = true;
-			}
-			const memberId = member.id;
-
-			// --- 2. Cotisation --------------------------------------------------
-			const currentEnd = isNew
-				? null
-				: await getMembershipEnd(memberId, member.membershipEndsAt, tx);
-			const cotisationNeeded = currentEnd === null || currentEnd < today;
-
-			let cotisationAdded = false;
-			let cotisationAmount: number | null = null;
-			let membershipEndsAt = currentEnd;
-
-			if (cotisationNeeded) {
-				if (!data.cotisationAmount) {
-					throw new BusinessRuleError(
-						"Merci d'indiquer le montant de la cotisation (réglée à l'accueil)."
-					);
-				}
-				const durationMonths = parseInt(
-					await getSetting('default_membership_duration_months', '12', tx),
-					10
-				);
-				const endDate = addMonths(today, Number.isNaN(durationMonths) ? 12 : durationMonths);
-
-				await recordMembership(
-					{
-						memberId,
-						amount: data.cotisationAmount,
-						startDate: today,
-						endDate,
-						paymentDate: today,
-						label: `Cotisation ${year} — accueil`,
-						year,
-						paymentMethod: data.cotisationPaymentMethod ?? null,
-						notes: "Saisie via le formulaire d'accueil",
-						validatedAt: member.validatedAt ?? undefined
-					},
-					tx
-				);
-
-				cotisationAdded = true;
-				cotisationAmount = data.cotisationAmount;
-				membershipEndsAt = endDate;
-			}
-
-			// --- 3. Don optionnel (le reçu fiscal est généré après commit) ------
-			let donationId: number | null = null;
-
-			if (data.donAmount) {
-				const donorAddress = data.donAddress ?? member.address ?? '';
-				const donorZip = data.donZip ?? member.zip ?? '';
-				const donorTown = data.donTown ?? member.town ?? '';
-
-				if (!donorAddress || !donorZip || !donorTown) {
-					throw new BusinessRuleError(
-						'Adresse complète requise pour éditer le reçu fiscal du don.'
-					);
-				}
-
-				const [donation] = await tx
-					.insert(schema.donations)
-					.values({
-						memberId,
-						donorFirstname: member.firstname,
-						donorLastname: member.lastname,
-						donorEmail: data.email,
-						donorAddress,
-						donorZip,
-						donorTown,
-						amount: data.donAmount.toString(),
-						donationDate: today,
-						paymentMethod: data.donPaymentMethod ?? null,
-						notes: "Don saisi via le formulaire d'accueil"
-					})
-					.returning({ id: schema.donations.id });
-				donationId = donation.id;
-
-				// Conserver l'adresse sur la fiche membre si elle était absente
-				if (!member.address) {
-					await tx
-						.update(schema.members)
-						.set({ address: donorAddress, zip: donorZip, town: donorTown, updatedAt: new Date() })
-						.where(eq(schema.members.id, memberId));
-				}
-			}
-
-			// --- 4. Fiche objet minimale + rattachement à la séance du jour -----
-			const [todaySession] = await tx
+		return await withTransaction(database, async (tx) => {
+			const token = await createArrivalToken(clientRequestId, tx);
+			const tokenHash = hashOpaqueToken(token);
+			const [duplicate] = await tx
 				.select()
+				.from(schema.arrivalRequests)
+				.where(eq(schema.arrivalRequests.clientRequestId, clientRequestId))
+				.limit(1);
+			if (duplicate) {
+				return {
+					ok: true as const,
+					requestId: duplicate.id,
+					token,
+					expiresAt: duplicate.expiresAt,
+					sessionId: duplicate.sessionId,
+					duplicate: true
+				};
+			}
+
+			const today = todayStr();
+			const [session] = await tx
+				.select({ id: schema.sessions.id })
 				.from(schema.sessions)
 				.where(and(eq(schema.sessions.type, 'repair'), eq(schema.sessions.date, today)))
 				.orderBy(asc(schema.sessions.startTime))
 				.limit(1);
 
-			const { id: repairId } = await recordRepair(
-				{
-					memberId,
-					sessionId: todaySession?.id ?? null,
+			const [request] = await tx
+				.insert(schema.arrivalRequests)
+				.values({
+					clientRequestId,
+					tokenHash,
+					sessionId: session?.id ?? null,
+					firstname: data.firstname,
+					lastname: data.lastname,
+					email: data.email.toLowerCase(),
+					phoneMobile: data.phoneMobile ?? null,
+					address: data.address ?? null,
+					zip: data.zip ?? null,
+					town: data.town ?? null,
+					consentEmail: data.consentEmail,
+					cotisationAmount: data.cotisationAmount?.toString() ?? null,
+					cotisationPaymentMethod: data.cotisationPaymentMethod ?? null,
+					donAmount: data.donAmount?.toString() ?? null,
+					donPaymentMethod: data.donPaymentMethod ?? null,
+					donAddress: data.donAddress ?? null,
+					donZip: data.donZip ?? null,
+					donTown: data.donTown ?? null,
 					objectDescription: data.objectDescription,
 					category: data.category ?? null,
 					breakageDescription: data.breakageDescription ?? null,
+					expiresAt
+				})
+				.returning({ id: schema.arrivalRequests.id });
+
+			return {
+				ok: true as const,
+				requestId: request.id,
+				token,
+				expiresAt,
+				sessionId: session?.id ?? null,
+				duplicate: false
+			};
+		});
+	} catch (error: unknown) {
+		if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
+			const [existing] = await database
+				.select()
+				.from(schema.arrivalRequests)
+				.where(eq(schema.arrivalRequests.clientRequestId, clientRequestId))
+				.limit(1);
+			if (existing) {
+				const token = await createArrivalToken(clientRequestId, database);
+				return {
+					ok: true,
+					requestId: existing.id,
+					token,
+					expiresAt: existing.expiresAt,
+					sessionId: existing.sessionId,
+					duplicate: true
+				};
+			}
+		}
+		throw error;
+	}
+}
+
+/** Réservé aux routes admin : le token brut n'est jamais stocké en base. */
+export async function getArrivalRequestByToken(
+	token: string,
+	database: DbOrTx = db
+): Promise<typeof schema.arrivalRequests.$inferSelect | null> {
+	const [request] = await database
+		.select()
+		.from(schema.arrivalRequests)
+		.where(eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(token)))
+		.limit(1);
+	if (!request) return null;
+
+	if (request.status === 'pending' && request.expiresAt.getTime() <= Date.now()) {
+		await database
+			.update(schema.arrivalRequests)
+			.set({ status: 'expired', updatedAt: new Date() })
+			.where(
+				and(
+					eq(schema.arrivalRequests.id, request.id),
+					eq(schema.arrivalRequests.status, 'pending')
+				)
+			);
+		return { ...request, status: 'expired' };
+	}
+	return request;
+}
+
+/**
+ * Données sérialisables pour la page de validation. La ligne DB complète ne
+ * doit jamais être retournée au navigateur : elle contient le hash du token,
+ * l'identifiant client et des déclarations financières réservées au trésorier.
+ */
+export function presentArrivalRequest(
+	request: typeof schema.arrivalRequests.$inferSelect,
+	includeFinances: boolean
+) {
+	return {
+		id: request.id,
+		status: request.status,
+		sessionId: request.sessionId,
+		firstname: request.firstname,
+		lastname: request.lastname,
+		email: request.email,
+		phoneMobile: request.phoneMobile,
+		address: request.address,
+		zip: request.zip,
+		town: request.town,
+		consentEmail: request.consentEmail,
+		objectDescription: request.objectDescription,
+		category: request.category,
+		breakageDescription: request.breakageDescription,
+		expiresAt: request.expiresAt,
+		createdAt: request.createdAt,
+		validatedAt: request.validatedAt,
+		rejectionReason: request.rejectionReason,
+		memberId: request.memberId,
+		repairId: request.repairId,
+		tableId: request.tableId,
+		cotisationAmount: includeFinances ? request.cotisationAmount : null,
+		cotisationPaymentMethod: includeFinances ? request.cotisationPaymentMethod : null,
+		donAmount: includeFinances ? request.donAmount : null,
+		donPaymentMethod: includeFinances ? request.donPaymentMethod : null,
+		donAddress: includeFinances ? request.donAddress : null,
+		donZip: includeFinances ? request.donZip : null,
+		donTown: includeFinances ? request.donTown : null
+	};
+}
+
+export type ValidateArrivalResult =
+	| {
+			ok: true;
+			requestId: number;
+			memberId: number;
+			repairId: number;
+			donationId: number | null;
+			donAmount: number | null;
+			donorEmail: string | null;
+			donorName: string;
+			sessionId: number;
+			tableId: number;
+	  }
+	| { ok: false; error: string; status: number };
+
+interface ArrivalActor {
+	id: number;
+	role: Role;
+}
+
+/** Verrouille la fiche correspondante et refuse les doublons d'email insensibles à la casse. */
+async function lockMemberByEmail(
+	email: string,
+	tx: DbOrTx
+): Promise<typeof schema.members.$inferSelect | null> {
+	const rows = await tx
+		.select()
+		.from(schema.members)
+		.where(sql`lower(${schema.members.email}) = ${email.trim().toLowerCase()}`)
+		.limit(2)
+		.for('update');
+	if (rows.length > 1) {
+		throw new BusinessRuleError(
+			'Plusieurs fiches membres portent cet email. Corrigez les doublons avant de valider.',
+			409
+		);
+	}
+	return rows[0] ?? null;
+}
+
+function assertFinancialPermission(actor: ArrivalActor): void {
+	if (!canManageFinances(actor.role)) {
+		throw new BusinessRuleError(
+			'Un trésorier ou un administrateur doit confirmer les cotisations et les dons',
+			403
+		);
+	}
+}
+
+/** Valide le profil et oriente le visiteur, atomiquement, après scan authentifié. */
+export async function validateArrivalRequest(
+	token: string,
+	input: ArrivalValidationInput,
+	actor: ArrivalActor,
+	database: DbOrTx = db
+): Promise<ValidateArrivalResult> {
+	const isOwnTransaction = database === db;
+	try {
+		return await withTransaction(database, async (tx): Promise<ValidateArrivalResult> => {
+			if (!canRecordRepairs(actor.role)) {
+				throw new BusinessRuleError('Droits insuffisants pour valider un accueil', 403);
+			}
+			const [request] = await tx
+				.select()
+				.from(schema.arrivalRequests)
+				.where(eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(token)))
+				.limit(1)
+				.for('update');
+			if (!request) throw new BusinessRuleError('Demande introuvable', 404);
+			if (request.status !== 'pending') {
+				throw new BusinessRuleError(`Cette demande est déjà ${request.status}`, 409);
+			}
+			if (request.expiresAt.getTime() <= Date.now()) {
+				throw new BusinessRuleError('Cette demande a expiré', 410);
+			}
+
+			// Une déclaration publique n'est jamais une autorisation de paiement :
+			// même si le staff efface le montant, une opération déclarée reste soumise
+			// à la validation d'un trésorier ou d'un administrateur.
+			if (
+				Boolean(
+					request.cotisationAmount ||
+						request.donAmount ||
+						input.cotisationAmount ||
+						input.donAmount
+				) &&
+				!canManageFinances(actor.role)
+			) {
+				assertFinancialPermission(actor);
+			}
+
+			const [session] = await tx
+				.select({ id: schema.sessions.id })
+				.from(schema.sessions)
+				.where(and(eq(schema.sessions.id, input.sessionId), eq(schema.sessions.type, 'repair')))
+				.limit(1);
+			if (!session) throw new BusinessRuleError('Séance Repair Café introuvable', 404);
+
+			const [table] = await tx
+				.select({ id: schema.sessionTables.id })
+				.from(schema.sessionTables)
+				.where(
+					and(
+						eq(schema.sessionTables.id, input.tableId),
+						eq(schema.sessionTables.sessionId, input.sessionId)
+					)
+				)
+				.limit(1);
+			if (!table) {
+				throw new BusinessRuleError("La table choisie n'appartient pas à cette séance", 400);
+			}
+
+			const requestEmail = request.email.trim().toLowerCase();
+			const inputEmail = input.email.trim().toLowerCase();
+			// On part de l'email réellement déclaré dans le QR, puis on verrouille
+			// séparément une éventuelle correction saisie par le staff.
+			const declaredMember = await lockMemberByEmail(requestEmail, tx);
+			const correctedMember =
+				inputEmail === requestEmail ? null : await lockMemberByEmail(inputEmail, tx);
+			if (declaredMember && correctedMember && declaredMember.id !== correctedMember.id) {
+				throw new BusinessRuleError(
+					"L'email corrigé est déjà associé à une autre fiche membre.",
+					409
+				);
+			}
+			const existing = declaredMember ?? correctedMember;
+			if (existing?.deletedAt && !canManageMembers(actor.role)) {
+				throw new BusinessRuleError(
+					'Cette fiche membre est archivée. Un trésorier ou un administrateur doit la réactiver.',
+					409
+				);
+			}
+
+			let memberId: number;
+			if (existing) {
+				if (normName(existing.lastname) !== normName(input.lastname)) {
+					throw new BusinessRuleError(
+						'Cet email est déjà associé à un autre nom. Vérifiez la fiche avant de valider.',
+						409
+					);
+				}
+				memberId = existing.id;
+				await tx
+					.update(schema.members)
+					.set({
+						firstname: input.firstname,
+						lastname: input.lastname.toUpperCase(),
+						email: inputEmail,
+						phoneMobile: input.phoneMobile ?? null,
+						address: input.address ?? null,
+						zip: input.zip ?? null,
+						town: input.town ?? null,
+						consentEmail: input.consentEmail,
+						validatedAt: new Date(),
+						deletedAt: null,
+						updatedAt: new Date()
+					})
+					.where(eq(schema.members.id, memberId));
+			} else {
+				const [created] = await tx
+					.insert(schema.members)
+					.values({
+						firstname: input.firstname,
+						lastname: input.lastname.toUpperCase(),
+						email: inputEmail,
+						phoneMobile: input.phoneMobile ?? null,
+						address: input.address ?? null,
+						zip: input.zip ?? null,
+						town: input.town ?? null,
+						consentEmail: input.consentEmail,
+						status: 'draft',
+						validatedAt: new Date(),
+						notes: "Fiche validée via le scan QR de l'accueil"
+					})
+					.returning({ id: schema.members.id });
+				memberId = created.id;
+			}
+
+			const today = todayStr();
+			const currentEnd = existing
+				? await getMembershipEnd(memberId, existing.membershipEndsAt, tx)
+				: null;
+			const cotisationNeeded = currentEnd === null || currentEnd < today;
+			if (cotisationNeeded && !canManageFinances(actor.role)) {
+				assertFinancialPermission(actor);
+			}
+			if (cotisationNeeded && !input.cotisationAmount) {
+				throw new BusinessRuleError(
+					'Confirmez le montant de la cotisation encaissée avant de valider ce profil',
+					400
+				);
+			}
+
+			if (input.cotisationAmount) {
+				await recordMembership(
+					{
+						memberId,
+						amount: input.cotisationAmount,
+						startDate: input.cotisationStartDate,
+						endDate: input.cotisationEndDate,
+						paymentDate: input.cotisationPaymentDate ?? today,
+						paymentMethod: input.cotisationPaymentMethod ?? null,
+						label: `Cotisation ${today.slice(0, 4)} — accueil validé`,
+						year: Number(today.slice(0, 4)),
+						notes: 'Confirmée par un utilisateur authentifié après scan QR',
+						validatedAt: new Date()
+					},
+					tx
+				);
+			}
+
+			let donationId: number | null = null;
+			if (input.donAmount) {
+				const donorAddress = input.donAddress ?? input.address ?? existing?.address ?? '';
+				const donorZip = input.donZip ?? input.zip ?? existing?.zip ?? '';
+				const donorTown = input.donTown ?? input.town ?? existing?.town ?? '';
+				if (!donorAddress || !donorZip || !donorTown) {
+					throw new BusinessRuleError(
+						'Adresse complète requise avant de générer le reçu fiscal du don',
+						400
+					);
+				}
+				const [donation] = await tx
+					.insert(schema.donations)
+					.values({
+						memberId,
+						donorFirstname: input.firstname,
+						donorLastname: input.lastname.toUpperCase(),
+						donorEmail: input.email.toLowerCase(),
+						donorAddress,
+						donorZip,
+						donorTown,
+						amount: input.donAmount.toString(),
+						donationDate: today,
+						paymentMethod: input.donPaymentMethod ?? null,
+						notes: 'Don confirmé après validation authentifiée du QR d’accueil'
+					})
+					.returning({ id: schema.donations.id });
+				donationId = donation.id;
+			}
+
+			const { id: repairId } = await recordRepair(
+				{
+					memberId,
+					sessionId: input.sessionId,
+					tableId: input.tableId,
+					objectDescription: input.objectDescription,
+					category: input.category ?? null,
+					breakageDescription: input.breakageDescription ?? null,
 					result: 'in_progress',
-					notes: "Fiche objet saisie via le formulaire d'accueil"
+					notes: input.notes ?? 'Fiche validée après scan QR'
 				},
 				tx
 			);
 
-			if (todaySession) {
-				await tx
-					.insert(schema.attendances)
-					.values({
-						memberId,
-						sessionId: todaySession.id,
-						role: 'visiteur',
-						notes: "Arrivée via le formulaire d'accueil"
-					})
-					.onConflictDoNothing();
-			}
+			await tx
+				.insert(schema.attendances)
+				.values({
+					memberId,
+					sessionId: input.sessionId,
+					tableId: input.tableId,
+					role: 'visiteur',
+					notes: 'Accueil validé après scan QR'
+				})
+				.onConflictDoUpdate({
+					target: [schema.attendances.memberId, schema.attendances.sessionId],
+					set: { tableId: input.tableId, notes: 'Accueil validé après scan QR' }
+				});
+
+			await tx
+				.update(schema.arrivalRequests)
+				.set({
+					status: 'validated',
+					sessionId: input.sessionId,
+					memberId,
+					repairId,
+					donationId,
+					tableId: input.tableId,
+					validatedAt: new Date(),
+					validatedByUserId: actor.id,
+					updatedAt: new Date()
+				})
+				.where(eq(schema.arrivalRequests.id, request.id));
+
+			await recordAuditLog(
+				{
+					actorUserId: actor.id,
+					action: 'arrival.validated',
+					entityType: 'arrival_request',
+					entityId: request.id,
+					metadata: { memberId, repairId, donationId, sessionId: input.sessionId, tableId: input.tableId }
+				},
+				tx
+			);
 
 			return {
 				ok: true,
-				member,
-				isNew,
-				cotisationAdded,
-				cotisationAmount,
-				membershipEndsAt,
-				donationId,
-				donAmount: data.donAmount ?? null,
+				requestId: request.id,
+				memberId,
 				repairId,
-				todaySession: todaySession ?? null
+				donationId,
+				donAmount: input.donAmount ?? null,
+				donorEmail: input.donAmount ? input.email.toLowerCase() : null,
+				donorName: `${input.firstname} ${input.lastname}`,
+				sessionId: input.sessionId,
+				tableId: input.tableId
 			};
 		});
-	} catch (e) {
-		if (isOwnTransaction && e instanceof BusinessRuleError) {
-			return { ok: false, error: e.message };
+	} catch (error) {
+		if (isOwnTransaction && error instanceof BusinessRuleError) {
+			return { ok: false, error: error.message, status: error.status };
 		}
-		throw e;
+		throw error;
 	}
+}
+
+export async function rejectArrivalRequest(
+	token: string,
+	reason: string,
+	actor: ArrivalActor,
+	database: DbOrTx = db
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+	const isOwnTransaction = database === db;
+	try {
+		return await withTransaction(database, async (tx) => {
+			if (!canRecordRepairs(actor.role)) {
+				throw new BusinessRuleError('Droits insuffisants', 403);
+			}
+			const [request] = await tx
+				.select()
+				.from(schema.arrivalRequests)
+				.where(eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(token)))
+				.limit(1)
+				.for('update');
+			if (!request) throw new BusinessRuleError('Demande introuvable', 404);
+			if (request.status !== 'pending') {
+				throw new BusinessRuleError(`Cette demande est déjà ${request.status}`, 409);
+			}
+			await tx
+				.update(schema.arrivalRequests)
+				.set({
+					status: 'rejected',
+					rejectionReason: reason,
+					validatedAt: new Date(),
+					validatedByUserId: actor.id,
+					updatedAt: new Date()
+				})
+				.where(eq(schema.arrivalRequests.id, request.id));
+			await recordAuditLog(
+				{
+					actorUserId: actor.id,
+					action: 'arrival.rejected',
+					entityType: 'arrival_request',
+					entityId: request.id
+				},
+				tx
+			);
+			return { ok: true as const };
+		});
+	} catch (error) {
+		if (isOwnTransaction && error instanceof BusinessRuleError) {
+			return { ok: false, error: error.message, status: error.status };
+		}
+		throw error;
+	}
+}
+
+/** Durée par défaut proposée à l'écran de validation. */
+export async function defaultMembershipDates(
+	database: DbOrTx = db
+): Promise<{ startDate: string; endDate: string }> {
+	const startDate = todayStr();
+	const configured = Number.parseInt(
+		await getSetting('default_membership_duration_months', '12', database),
+		10
+	);
+	return { startDate, endDate: addMonths(startDate, Number.isNaN(configured) ? 12 : configured) };
+}
+
+/** Réutilisé par les tests et les tâches de nettoyage. */
+export async function expirePendingArrivalRequests(database: DbOrTx = db): Promise<number> {
+	const rows = await database
+		.update(schema.arrivalRequests)
+		.set({ status: 'expired', updatedAt: new Date() })
+		.where(
+			and(
+				eq(schema.arrivalRequests.status, 'pending'),
+				sql`${schema.arrivalRequests.expiresAt} <= now()`
+			)
+		)
+		.returning({ id: schema.arrivalRequests.id });
+	return rows.length;
 }

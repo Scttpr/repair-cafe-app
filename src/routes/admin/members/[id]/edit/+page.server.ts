@@ -1,13 +1,15 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { canDelete, canManageMembers } from '$lib/server/roles';
 import { memberSchema, memberFormInput } from '$lib/validation';
+import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, locals }) => {
+	assertAuthorized(locals.user, canManageMembers);
 	const memberId = parseInt(params.id, 10);
 	if (isNaN(memberId)) error(404, 'Membre introuvable');
 
@@ -28,6 +30,15 @@ export const actions: Actions = {
 
 		const memberId = parseInt(params.id, 10);
 		if (isNaN(memberId)) error(404, 'Membre introuvable');
+		const [current] = await db
+			.select({ deletedAt: schema.members.deletedAt })
+			.from(schema.members)
+			.where(eq(schema.members.id, memberId))
+			.limit(1);
+		if (!current) error(404, 'Membre introuvable');
+		if (current.deletedAt) {
+			return fail(409, { error: 'Cette fiche est archivée. Réactivez-la avant de la modifier.' });
+		}
 
 		const formData = await request.formData();
 		const raw = memberFormInput(formData);
@@ -40,7 +51,7 @@ export const actions: Actions = {
 		const data = parsed.data;
 
 		try {
-			await db
+			const updated = await db
 				.update(schema.members)
 				.set({
 					civility: data.civility || null,
@@ -61,7 +72,17 @@ export const actions: Actions = {
 					updatedAt: new Date(),
 					validatedAt: data.status === 'active' ? new Date() : null
 				})
-				.where(eq(schema.members.id, memberId));
+				.where(and(eq(schema.members.id, memberId), isNull(schema.members.deletedAt)))
+				.returning({ id: schema.members.id });
+			if (updated.length === 0) {
+				return fail(409, { error: 'Cette fiche a été archivée entre-temps.' });
+			}
+			await recordAuditLog({
+				actorUserId: locals.user!.id,
+				action: 'member.updated',
+				entityType: 'member',
+				entityId: memberId
+			});
 		} catch (err: unknown) {
 			if (err && typeof err === 'object' && 'code' in err && err.code === '23505') {
 				return fail(400, { error: 'Un membre avec cet email existe déjà', values: raw });
@@ -73,13 +94,46 @@ export const actions: Actions = {
 	},
 
 	delete: async ({ params, locals }) => {
-		const denied = authorize(locals.user, canDelete, 'Seul un admin peut supprimer un membre');
+		const denied = authorize(locals.user, canDelete, 'Seul un admin peut archiver un membre');
 		if (denied) return denied;
 
 		const memberId = parseInt(params.id, 10);
 		if (isNaN(memberId)) error(404, 'Membre introuvable');
 
-		await db.delete(schema.members).where(eq(schema.members.id, memberId));
+		const archived = await db
+			.update(schema.members)
+			.set({ deletedAt: new Date(), updatedAt: new Date() })
+			.where(and(eq(schema.members.id, memberId), isNull(schema.members.deletedAt)))
+			.returning({ id: schema.members.id });
+		if (archived.length === 0) error(404, 'Membre introuvable ou déjà archivé');
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'member.archived',
+			entityType: 'member',
+			entityId: memberId,
+			metadata: { softDelete: true }
+		});
 		redirect(303, '/admin/members');
+	},
+
+	reactivate: async ({ params, locals }) => {
+		const denied = authorize(locals.user, canManageMembers);
+		if (denied) return denied;
+
+		const memberId = parseInt(params.id, 10);
+		if (isNaN(memberId)) error(404, 'Membre introuvable');
+		const reactivated = await db
+			.update(schema.members)
+			.set({ deletedAt: null, validatedAt: new Date(), updatedAt: new Date() })
+			.where(eq(schema.members.id, memberId))
+			.returning({ id: schema.members.id });
+		if (reactivated.length === 0) error(404, 'Membre introuvable');
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'member.reactivated',
+			entityType: 'member',
+			entityId: memberId
+		});
+		redirect(303, `/admin/members/${memberId}`);
 	}
 };

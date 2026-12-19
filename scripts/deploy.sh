@@ -15,10 +15,38 @@
 # revenir en arrière (scripts/restore.sh).
 #
 # Usage : ./scripts/deploy.sh
+#
+# Le .env du projet est chargé automatiquement (APP_IMAGE, TOOLS_IMAGE...),
+# sans écraser les variables déjà présentes dans l'environnement.
 
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+# Charge le .env du projet (APP_IMAGE, TOOLS_IMAGE...) de façon sûre :
+# simples affectations KEY=VALUE lues ligne à ligne, sans exécuter le
+# fichier. Une variable déjà présente dans l'environnement garde la
+# priorité sur le .env.
+if [ -f .env ]; then
+	while IFS= read -r line || [ -n "$line" ]; do
+		line="${line%$'\r'}" # tolère les fins de ligne Windows (CRLF)
+		case "$line" in
+			''|'#'*) continue ;; # ligne vide ou commentaire
+			*=*) ;;               # affectation KEY=VALUE
+			*) continue ;;        # ligne sans '=' : ignorée
+		esac
+		key="${line%%=*}"
+		value="${line#*=}"
+		case "$key" in
+			''|[0-9]*|*[!A-Za-z0-9_]*) continue ;; # clé non valide : ignorée
+		esac
+		if [ -z "${!key+x}" ]; then
+			value="${value%\"}"; value="${value#\"}"
+			value="${value%\'}"; value="${value#\'}"
+			export "$key=$value"
+		fi
+	done < .env
+fi
 
 echo "==> 1/6 Base de données"
 docker compose up -d db

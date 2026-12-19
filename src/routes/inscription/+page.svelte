@@ -61,6 +61,11 @@
 					<p class="font-bold text-primary">{formatDate(form.sessionDate, 'full')}</p>
 					<p class="text-primary/70">{form.sessionLocation}</p>
 				</div>
+				{#if form.emailWarning}
+					<p class="text-sm text-accent-800 mt-4" role="alert">{form.emailWarning}</p>
+				{:else if form.confirmationEmail === 'sent'}
+					<p class="text-sm text-green-700 mt-4" role="status">Un email de confirmation vient de vous être envoyé.</p>
+				{/if}
 				<p class="text-sm text-primary/60 mt-6">
 					{#if form.isTraining}
 						À très bientôt ! Vous recevrez les détails pratiques par email si vous avez

@@ -1,4 +1,4 @@
-import { emailShell } from './layout';
+import { emailShell, escapeHtml } from './layout';
 
 /** Template de l'email de connexion (magic link). */
 export function renderMagicLinkEmail(
@@ -11,16 +11,16 @@ export function renderMagicLinkEmail(
 	const html = emailShell({
 		title: `Connexion — ${assocName}`,
 		assocName,
-		footerHtml: `${assocName} — Jeter ? Pas question !`,
+		footerHtml: `${escapeHtml(assocName)} — Jeter ? Pas question !`,
 		bodyHtml: `		<p style="font-size: 16px; line-height: 1.6; color: #333;">
-			${greeting}
+			${escapeHtml(greeting)}
 		</p>
 		<p style="font-size: 16px; line-height: 1.6; color: #333;">
 			Cliquez sur le bouton ci-dessous pour vous connecter à l'application de gestion.
 		</p>
 
 		<div style="text-align: center; margin: 32px 0;">
-			<a href="${url}" style="display: inline-block; background: #2d2e82; color: white; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">
+			<a href="${escapeHtml(url)}" style="display: inline-block; background: #2d2e82; color: white; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">
 				Se connecter
 			</a>
 		</div>

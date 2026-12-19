@@ -63,33 +63,40 @@
 						{civilityLabels[member.civility || ''] || ''} {member.firstname} {member.lastname}
 					</h1>
 					<span class={statusClass(member.status)}>{statusLabel(member.status)}</span>
+					{#if member.deletedAt}<span class="badge badge-resigned">Archivé</span>{/if}
 					{#if member.role !== 'member'}
 						<span class="badge bg-primary-50 text-primary">{roleLabels[member.role]}</span>
 					{/if}
 				</div>
 				<p class="text-sm text-primary/60 mt-1">
 					Membre depuis le {formatDate(member.createdAt?.toISOString())}
-					{#if member.membershipEndsAt}
+					{#if data.permissions.readFinances && member.membershipEndsAt}
 						· Adhésion jusqu'au {formatDate(member.membershipEndsAt)}
 					{/if}
 				</p>
 			</div>
 		</div>
 		<div class="flex gap-2">
-			<a href="/admin/memberships/new?member={member.id}" class="btn-outline text-sm">
-				+ Cotisation
-			</a>
-			<a href="/admin/members/{member.id}/edit" class="btn-primary text-sm">Modifier</a>
+			{#if data.permissions.manageFinances}
+				<a href="/admin/memberships/new?member={member.id}" class="btn-outline text-sm">
+					+ Cotisation
+				</a>
+			{/if}
+			{#if data.permissions.manageMembers}
+				<a href="/admin/members/{member.id}/edit" class="btn-primary text-sm">Modifier</a>
+			{/if}
 		</div>
 	</div>
 
 	<!-- Stats rapides -->
 	<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-		<div class="card p-4 text-center">
-			<p class="text-2xl font-black text-primary">{memberships.length}</p>
-			<p class="text-xs text-primary/60">Cotisation{memberships.length > 1 ? 's' : ''}</p>
-			<p class="text-sm font-bold text-primary mt-1">{formatCurrency(totals.memberships)}</p>
-		</div>
+		{#if data.permissions.readFinances}
+			<div class="card p-4 text-center">
+				<p class="text-2xl font-black text-primary">{memberships.length}</p>
+				<p class="text-xs text-primary/60">Cotisation{memberships.length > 1 ? 's' : ''}</p>
+				<p class="text-sm font-bold text-primary mt-1">{formatCurrency(totals.memberships)}</p>
+			</div>
+		{/if}
 		<div class="card p-4 text-center">
 			<p class="text-2xl font-black text-primary">{repairs.length}</p>
 			<p class="text-xs text-primary/60">Réparation{repairs.length > 1 ? 's' : ''}</p>
@@ -99,11 +106,13 @@
 			<p class="text-2xl font-black text-primary">{attendances.length}</p>
 			<p class="text-xs text-primary/60">Séance{attendances.length > 1 ? 's' : ''}</p>
 		</div>
-		<div class="card p-4 text-center">
-			<p class="text-2xl font-black text-primary">{donations.length}</p>
-			<p class="text-xs text-primary/60">Don{donations.length > 1 ? 's' : ''}</p>
-			<p class="text-sm font-medium text-red-500 mt-1">{formatCurrency(totals.donations)}</p>
-		</div>
+		{#if data.permissions.readFinances}
+			<div class="card p-4 text-center">
+				<p class="text-2xl font-black text-primary">{donations.length}</p>
+				<p class="text-xs text-primary/60">Don{donations.length > 1 ? 's' : ''}</p>
+				<p class="text-sm font-medium text-red-500 mt-1">{formatCurrency(totals.donations)}</p>
+			</div>
+		{/if}
 	</div>
 
 	<!-- Onglets -->
@@ -115,7 +124,10 @@
 				{ id: 'repairs', label: `Réparations (${repairs.length})` },
 				{ id: 'attendance', label: `Participations (${attendances.length})` },
 				{ id: 'donations', label: `Dons (${donations.length})` }
-			] as tab}
+			].filter(
+				(tab) =>
+					data.permissions.readFinances || (tab.id !== 'memberships' && tab.id !== 'donations')
+			) as tab}
 				<button
 					type="button"
 					class="px-4 py-2.5 text-sm font-medium border-b-2 transition-colors {activeTab === tab.id
@@ -215,11 +227,13 @@
 			{/if}
 		</div>
 
-	{:else if activeTab === 'memberships'}
+	{:else if activeTab === 'memberships' && data.permissions.readFinances}
 		<section class="card overflow-hidden">
 			<div class="px-6 py-4 border-b border-lavender flex items-center justify-between">
 				<h2 class="text-xl font-black text-primary">Historique des cotisations</h2>
-				<a href="/admin/memberships/new?member={member.id}" class="btn-primary text-sm">+ Ajouter</a>
+				{#if data.permissions.manageFinances}
+					<a href="/admin/memberships/new?member={member.id}" class="btn-primary text-sm">+ Ajouter</a>
+				{/if}
 			</div>
 			{#if memberships.length > 0}
 				<table class="table">
@@ -304,11 +318,13 @@
 			{/if}
 		</section>
 
-	{:else if activeTab === 'donations'}
+	{:else if activeTab === 'donations' && data.permissions.readFinances}
 		<section class="card overflow-hidden">
 			<div class="px-6 py-4 border-b border-lavender flex items-center justify-between">
 				<h2 class="text-xl font-black text-primary">Dons</h2>
-				<a href="/admin/donations/new?member={member.id}" class="btn-primary text-sm">+ Ajouter</a>
+				{#if data.permissions.manageFinances}
+					<a href="/admin/donations/new?member={member.id}" class="btn-primary text-sm">+ Ajouter</a>
+				{/if}
 			</div>
 			{#if donations.length > 0}
 				<table class="table">

@@ -18,12 +18,14 @@
 				{data.withCerfaCount}/{data.donations.length} reçus générés
 			</p>
 		</div>
-		<a href="/admin/donations/new" class="btn-primary">
-			<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-			</svg>
-			Nouveau don
-		</a>
+		{#if data.permissions.manageFinances}
+			<a href="/admin/donations/new" class="btn-primary">
+				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+				</svg>
+				Nouveau don
+			</a>
+		{/if}
 	</div>
 
 	<!-- Stats par année -->
@@ -73,23 +75,19 @@
 								<td class="hidden sm:table-cell text-sm text-primary/60">{d.paymentMethod || '—'}</td>
 								<td>
 									{#if d.cerfaNumber}
-										<a
-											href="/admin/donations/{d.id}/cerfa"
-											class="badge badge-active hover:bg-green-200"
-										>
-											N° {d.cerfaNumber}
-										</a>
+										{#if data.permissions.manageFinances}
+											<a href="/admin/donations/{d.id}/cerfa" class="badge badge-active hover:bg-green-200">N° {d.cerfaNumber}</a>
+										{:else}
+											<span class="badge badge-active">N° {d.cerfaNumber}</span>
+										{/if}
+									{:else if data.permissions.manageFinances}
+										<a href="/admin/donations/{d.id}/cerfa" class="badge bg-accent-100 text-accent-700 hover:bg-orange-200">À générer</a>
 									{:else}
-										<a
-											href="/admin/donations/{d.id}/cerfa"
-											class="badge bg-accent-100 text-accent-700 hover:bg-orange-200"
-										>
-											À générer
-										</a>
+										<span class="text-primary/40">—</span>
 									{/if}
 								</td>
 								<td class="text-right">
-									{#if d.cerfaNumber}
+									{#if d.cerfaNumber && data.permissions.manageFinances}
 										<a href="/admin/donations/{d.id}/cerfa/pdf" class="btn-ghost text-xs px-2 py-1" title="Télécharger le PDF">
 											<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 												<path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />

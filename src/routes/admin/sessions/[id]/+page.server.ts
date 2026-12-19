@@ -1,21 +1,57 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { eq, asc } from 'drizzle-orm';
+import { and, eq, asc, isNull, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { authorize } from '$lib/server/guards';
-import { canModerateSessions, canRecordRepairs } from '$lib/server/roles';
+import { canDelete, canModerateSessions, canRecordRepairs } from '$lib/server/roles';
 import { recordRepair, removeRepair } from '$lib/server/services/repairs';
+import { registerAttendance, unregisterAttendance } from '$lib/server/services/attendances';
+import { BusinessRuleError } from '$lib/server/services/errors';
+import { recordAuditLog } from '$lib/server/audit';
 import {
 	attendanceSchema,
 	quickRepairSchema,
+	sessionSchema,
+	firstError,
 	sessionTableSchema,
 	tableAssignmentSchema,
 	tableRoleSchema
 } from '$lib/validation';
 import type { Actions, PageServerLoad } from './$types';
 
+function parseSessionId(value: string): number {
+	const sessionId = Number(value);
+	if (!Number.isInteger(sessionId) || sessionId <= 0) error(404, 'Séance introuvable');
+	return sessionId;
+}
+
+async function requireRepairSession(sessionId: number) {
+	const [session] = await db
+		.select({ id: schema.sessions.id, type: schema.sessions.type })
+		.from(schema.sessions)
+		.where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.type, 'repair')))
+		.limit(1);
+	if (!session) error(404, 'Séance Repair Café introuvable');
+	return session;
+}
+
+async function requireSessionTable(tableId: number, sessionId: number) {
+	const [table] = await db
+		.select({ id: schema.sessionTables.id })
+		.from(schema.sessionTables)
+		.where(
+			and(
+				eq(schema.sessionTables.id, tableId),
+				eq(schema.sessionTables.sessionId, sessionId)
+			)
+		)
+		.limit(1);
+	if (!table) error(400, "La table n'appartient pas à cette séance");
+	return table;
+}
+
 export const load: PageServerLoad = async ({ params }) => {
-	const sessionId = parseInt(params.id, 10);
+	const sessionId = parseSessionId(params.id);
 	if (isNaN(sessionId)) error(404, 'Séance introuvable');
 
 	const [session] = await db
@@ -84,7 +120,7 @@ export const load: PageServerLoad = async ({ params }) => {
 			role: schema.members.role
 		})
 		.from(schema.members)
-		.where(eq(schema.members.status, 'active'))
+		.where(and(eq(schema.members.status, 'active'), isNull(schema.members.deletedAt)))
 		.orderBy(asc(schema.members.lastname));
 
 	// Stats de la séance
@@ -108,12 +144,86 @@ export const load: PageServerLoad = async ({ params }) => {
 };
 
 export const actions: Actions = {
+	update: async ({ request, params, locals }) => {
+		const denied = authorize(locals.user, canRecordRepairs);
+		if (denied) return denied;
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
+		const formData = await request.formData();
+		const raw = {
+			type: 'repair',
+			date: formData.get('date')?.toString() || '',
+			startTime: formData.get('startTime')?.toString() || null,
+			endTime: formData.get('endTime')?.toString() || null,
+			location: formData.get('location')?.toString().trim() || null,
+			label: formData.get('label')?.toString().trim() || null,
+			notes: formData.get('notes')?.toString().trim() || null
+		};
+		const parsed = sessionSchema.safeParse(raw);
+		if (!parsed.success) return fail(400, { error: firstError(parsed), values: raw });
+		const data = parsed.data;
+		const updated = await db
+			.update(schema.sessions)
+			.set({
+				date: data.date,
+				startTime: data.startTime,
+				endTime: data.endTime,
+				location: data.location,
+				label: data.label,
+				notes: data.notes
+			})
+			.where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.type, 'repair')))
+			.returning({ id: schema.sessions.id });
+		if (updated.length === 0) error(404, 'Séance introuvable');
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'session.updated',
+			entityType: 'session',
+			entityId: sessionId
+		});
+		return { success: true, updated: true };
+	},
+
+	delete: async ({ params, locals }) => {
+		const denied = authorize(locals.user, canDelete, 'Seul un admin peut supprimer une séance');
+		if (denied) return denied;
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
+		const [[repairs], [attendances]] = await Promise.all([
+			db
+				.select({ count: sql<number>`count(*)::int` })
+				.from(schema.repairs)
+				.where(eq(schema.repairs.sessionId, sessionId)),
+			db
+				.select({ count: sql<number>`count(*)::int` })
+				.from(schema.attendances)
+				.where(eq(schema.attendances.sessionId, sessionId))
+		]);
+		if (repairs.count + attendances.count > 0) {
+			return fail(409, {
+				error: 'Cette séance contient de l’historique. Conservez-la pour préserver les réparations et participations.'
+			});
+		}
+		const deleted = await db
+			.delete(schema.sessions)
+			.where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.type, 'repair')))
+			.returning({ id: schema.sessions.id });
+		if (deleted.length === 0) error(404, 'Séance introuvable');
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'session.deleted',
+			entityType: 'session',
+			entityId: sessionId
+		});
+		redirect(303, '/admin/sessions');
+	},
+
 	addRepair: async ({ request, params, locals }) => {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
-		const sessionId = parseInt(params.id, 10);
-		if (isNaN(sessionId)) error(404, 'Séance introuvable');
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
 
 		const formData = await request.formData();
 		const raw = {
@@ -134,17 +244,24 @@ export const actions: Actions = {
 
 		const data = parsed.data;
 
-		await recordRepair({
-			sessionId,
-			memberId: data.memberId || null,
-			tableId: data.tableId || null,
-			objectDescription: data.objectDescription,
-			category: data.category,
-			result: data.result || null,
-			weightKg: data.weightKg?.toString() || null,
-			repairerName: data.repairerName,
-			notes: data.notes
-		});
+		try {
+			await recordRepair({
+				sessionId,
+				memberId: data.memberId || null,
+				tableId: data.tableId || null,
+				objectDescription: data.objectDescription,
+				category: data.category,
+				result: data.result || null,
+				weightKg: data.weightKg?.toString() || null,
+				repairerName: data.repairerName,
+				notes: data.notes
+			});
+		} catch (cause) {
+			if (cause instanceof BusinessRuleError) {
+				return fail(cause.status, { error: cause.message, repairForm: raw });
+			}
+			throw cause;
+		}
 
 		return { success: true, repairAdded: true };
 	},
@@ -153,8 +270,8 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
-		const sessionId = parseInt(params.id, 10);
-		if (isNaN(sessionId)) error(404, 'Séance introuvable');
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
 
 		const formData = await request.formData();
 		const raw = {
@@ -167,14 +284,13 @@ export const actions: Actions = {
 			return fail(400, { error: parsed.error.issues[0].message });
 		}
 
-		await db
-			.insert(schema.attendances)
-			.values({
-				sessionId,
-				memberId: parsed.data.memberId,
-				role: parsed.data.role
-			})
-			.onConflictDoNothing();
+		const result = await registerAttendance({
+			sessionId,
+			memberId: parsed.data.memberId,
+			role: parsed.data.role,
+			expectedType: 'repair'
+		});
+		if (!result.ok) return fail(400, { error: result.error });
 
 		return { success: true, attendanceAdded: true };
 	},
@@ -183,11 +299,20 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
+		const sessionId = parseSessionId(params.id);
 		const formData = await request.formData();
 		const attendanceId = parseInt(formData.get('attendanceId')?.toString() || '', 10);
 		if (isNaN(attendanceId)) return fail(400, { error: 'ID invalide' });
 
-		await db.delete(schema.attendances).where(eq(schema.attendances.id, attendanceId));
+		const removed = await unregisterAttendance(attendanceId, db, sessionId);
+		if (!removed) return fail(404, { error: 'Participation introuvable dans cette séance' });
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'attendance.deleted',
+			entityType: 'attendance',
+			entityId: attendanceId,
+			metadata: { sessionId }
+		});
 		return { success: true };
 	},
 
@@ -195,11 +320,20 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canModerateSessions);
 		if (denied) return denied;
 
+		const sessionId = parseSessionId(params.id);
 		const formData = await request.formData();
 		const repairId = parseInt(formData.get('repairId')?.toString() || '', 10);
 		if (isNaN(repairId)) return fail(400, { error: 'ID invalide' });
 
-		await removeRepair(repairId);
+		const removed = await removeRepair(repairId, db, sessionId);
+		if (!removed) return fail(404, { error: 'Réparation introuvable dans cette séance' });
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'repair.deleted',
+			entityType: 'repair',
+			entityId: repairId,
+			metadata: { sessionId }
+		});
 		return { success: true };
 	},
 
@@ -211,8 +345,8 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
-		const sessionId = parseInt(params.id, 10);
-		if (isNaN(sessionId)) error(404, 'Séance introuvable');
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
 
 		const formData = await request.formData();
 		const raw = {
@@ -238,11 +372,25 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canModerateSessions);
 		if (denied) return denied;
 
+		const sessionId = parseSessionId(params.id);
 		const formData = await request.formData();
 		const tableId = parseInt(formData.get('tableId')?.toString() || '', 10);
 		if (isNaN(tableId)) return fail(400, { error: 'ID invalide' });
 
-		await db.delete(schema.sessionTables).where(eq(schema.sessionTables.id, tableId));
+		const deleted = await db
+			.delete(schema.sessionTables)
+			.where(
+				and(eq(schema.sessionTables.id, tableId), eq(schema.sessionTables.sessionId, sessionId))
+			)
+			.returning({ id: schema.sessionTables.id });
+		if (deleted.length === 0) return fail(404, { error: 'Table introuvable dans cette séance' });
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'session_table.deleted',
+			entityType: 'session_table',
+			entityId: tableId,
+			metadata: { sessionId }
+		});
 		return { success: true };
 	},
 
@@ -250,6 +398,8 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
 		const formData = await request.formData();
 		const raw = {
 			attendanceId: formData.get('attendanceId')?.toString() || '',
@@ -263,19 +413,26 @@ export const actions: Actions = {
 		}
 
 		const { attendanceId, tableId, tableRole } = parsed.data;
+		if (tableId) await requireSessionTable(tableId, sessionId);
 
 		// Validate tableRole against enum if provided
 		if (tableRole && !tableRoleSchema.safeParse(tableRole).success) {
 			return fail(400, { error: 'Rôle de table invalide' });
 		}
 
-		await db
+		const updated = await db
 			.update(schema.attendances)
 			.set({
 				tableId: tableId || null,
 				tableRole: (tableRole || null) as 'responsable' | 'secondaire' | 'formation' | null
 			})
-			.where(eq(schema.attendances.id, attendanceId));
+			.where(
+				and(eq(schema.attendances.id, attendanceId), eq(schema.attendances.sessionId, sessionId))
+			)
+			.returning({ id: schema.attendances.id });
+		if (updated.length === 0) {
+			return fail(404, { error: 'Participation introuvable dans cette séance' });
+		}
 
 		return { success: true, tableAssigned: true };
 	},
@@ -284,16 +441,29 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
 		const formData = await request.formData();
-		const repairId = parseInt(formData.get('repairId')?.toString() || '', 10);
-		const tableId = formData.get('tableId')?.toString() || null;
+		const repairId = Number(formData.get('repairId'));
+		const rawTableId = formData.get('tableId')?.toString() || null;
+		const tableId = rawTableId ? Number(rawTableId) : null;
 
-		if (isNaN(repairId)) return fail(400, { error: 'ID réparation invalide' });
+		if (!Number.isInteger(repairId) || repairId <= 0) {
+			return fail(400, { error: 'ID réparation invalide' });
+		}
+		if (tableId !== null && (!Number.isInteger(tableId) || tableId <= 0)) {
+			return fail(400, { error: 'ID table invalide' });
+		}
+		if (tableId) await requireSessionTable(tableId, sessionId);
 
-		await db
+		const updated = await db
 			.update(schema.repairs)
-			.set({ tableId: tableId ? parseInt(tableId, 10) : null })
-			.where(eq(schema.repairs.id, repairId));
+			.set({ tableId, updatedAt: new Date() })
+			.where(and(eq(schema.repairs.id, repairId), eq(schema.repairs.sessionId, sessionId)))
+			.returning({ id: schema.repairs.id });
+		if (updated.length === 0) {
+			return fail(404, { error: 'Réparation introuvable dans cette séance' });
+		}
 
 		return { success: true, repairAssigned: true };
 	}

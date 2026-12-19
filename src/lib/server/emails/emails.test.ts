@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { emailShell } from './layout';
 import { renderMagicLinkEmail } from './magic-link';
 import { renderCerfaReceiptEmail } from './cerfa-receipt';
+import { renderSessionConfirmationEmail } from './session-confirmation';
+import { renderMembershipReminderEmail } from './membership-reminder';
 
 describe('emailShell', () => {
 	it('produit un document HTML complet', () => {
@@ -165,5 +167,42 @@ describe('renderCerfaReceiptEmail', () => {
 		const { html } = renderCerfaReceiptEmail(baseOptions);
 		expect(html).toContain('Repair Café Lyon');
 		expect(html).toContain('1 rue de la Paix');
+	});
+});
+
+describe('templates de notification', () => {
+	it('confirme la séance avec ses détails et échappe les données', () => {
+		const { subject, html, text } = renderSessionConfirmationEmail({
+			firstname: '<img src=x onerror=alert(1)>',
+			sessionDate: '2026-06-20',
+			sessionLocation: 'Lyon <script>alert(1)</script>',
+			sessionLabel: 'Repair Café',
+			isTraining: false,
+			assocName: 'Association <b>Test</b>'
+		});
+		expect(subject).toContain('séance');
+		expect(html).not.toContain('<img src=x');
+		expect(html).not.toContain('<script>alert(1)</script>');
+		expect(html).toContain('&lt;img src=x');
+		expect(text).toContain('2026');
+	});
+
+	it('distingue une adhésion expirée d’une expiration proche et échappe le nom', () => {
+		const expired = renderMembershipReminderEmail({
+			firstname: 'Jean',
+			membershipEndsAt: '2026-06-14',
+			today: '2026-06-15',
+			assocName: 'Repair <i>Café</i>'
+		});
+		const soon = renderMembershipReminderEmail({
+			firstname: 'Jean',
+			membershipEndsAt: '2026-06-20',
+			today: '2026-06-15',
+			assocName: 'Repair Café'
+		});
+		expect(expired.subject).toContain('expirée');
+		expect(soon.subject).toContain('renouveler');
+		expect(expired.html).not.toContain('<i>Café</i>');
+		expect(expired.html).toContain('&lt;i&gt;Café&lt;/i&gt;');
 	});
 });

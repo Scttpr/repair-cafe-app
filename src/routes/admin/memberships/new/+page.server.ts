@@ -1,15 +1,19 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { canManageFinances } from '$lib/server/roles';
 import { recordMembership } from '$lib/server/services/memberships';
+import { getSetting } from '$lib/server/services/settings';
+import { BusinessRuleError } from '$lib/server/services/errors';
+import { recordAuditLog } from '$lib/server/audit';
 import { membershipSchema } from '$lib/validation';
 import { todayStr, addMonths } from '$lib/dates';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
+	assertAuthorized(locals.user, canManageFinances);
 	const preselectedMember = url.searchParams.get('member');
 
 	// Liste des membres actifs pour le select
@@ -21,18 +25,26 @@ export const load: PageServerLoad = async ({ url }) => {
 			membershipEndsAt: schema.members.membershipEndsAt
 		})
 		.from(schema.members)
-		.where(eq(schema.members.status, 'active'))
+		.where(and(eq(schema.members.status, 'active'), isNull(schema.members.deletedAt)))
 		.orderBy(schema.members.lastname, schema.members.firstname);
 
-	// Dernier montant utilisé comme suggestion
 	const currentYear = new Date().getFullYear();
+	const [defaultAmount, configuredDuration] = await Promise.all([
+		getSetting('default_membership_amount', '10.00'),
+		getSetting('default_membership_duration_months', '12')
+	]);
+	const parsedDuration = Number.parseInt(configuredDuration, 10);
+	const defaultDurationMonths = Number.isInteger(parsedDuration) && parsedDuration > 0 ? parsedDuration : 12;
+	const defaultStartDate = todayStr();
 
 	return {
 		activeMembers,
 		preselectedMember: preselectedMember ? parseInt(preselectedMember, 10) : null,
 		currentYear,
-		defaultStartDate: todayStr(),
-		defaultEndDate: addMonths(todayStr(), 12)
+		defaultAmount,
+		defaultDurationMonths,
+		defaultStartDate,
+		defaultEndDate: addMonths(defaultStartDate, defaultDurationMonths)
 	};
 };
 
@@ -61,16 +73,29 @@ export const actions: Actions = {
 		const data = parsed.data;
 
 		// Cotisation + mise à jour du membre : transaction portée par le service.
-		await recordMembership({
-			memberId: data.memberId,
-			amount: data.amount,
-			startDate: data.startDate,
-			endDate: data.endDate,
-			paymentDate: data.paymentDate || null,
-			label: data.label || null,
-			paymentMethod: data.paymentMethod,
-			notes: data.notes
-		});
+		try {
+			await recordMembership({
+				memberId: data.memberId,
+				amount: data.amount,
+				startDate: data.startDate,
+				endDate: data.endDate,
+				paymentDate: data.paymentDate || null,
+				label: data.label || null,
+				paymentMethod: data.paymentMethod,
+				notes: data.notes
+			});
+			await recordAuditLog({
+				actorUserId: locals.user!.id,
+				action: 'membership.created',
+				entityType: 'member',
+				entityId: data.memberId
+			});
+		} catch (cause) {
+			if (cause instanceof BusinessRuleError) {
+				return fail(cause.status, { error: cause.message, values: raw });
+			}
+			throw cause;
+		}
 
 		redirect(303, `/admin/members/${data.memberId}`);
 	}

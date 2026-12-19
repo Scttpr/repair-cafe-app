@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
-	import { MEMBER_ROLE_LABELS } from '$lib/constants';
+	import { USER_ROLE_LABELS } from '$lib/constants';
 	import type { LayoutData } from './$types';
 
 	let { data, children }: { data: LayoutData; children: import('svelte').Snippet } = $props();
@@ -8,7 +8,14 @@
 	// Sous-titre de marque : la ville si configurée, sinon le nom de l'association.
 	let subtitle = $derived(data.assocTown || data.assocName);
 
-	const navItems = [
+	const navItems: Array<{
+		href: string;
+		label: string;
+		icon: string;
+		adminOnly?: boolean;
+		financesOnly?: boolean;
+		writeOnly?: boolean;
+	}> = [
 		{
 			href: '/admin',
 			label: 'Tableau de bord',
@@ -20,6 +27,12 @@
 			icon: 'M18 7.5v3m0 0v3m0-3h3m-3 0h-3m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM3 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 019.374 21c-2.331 0-4.512-.645-6.374-1.766z'
 		},
 		{
+			href: '/admin/arrivals/scan',
+			label: 'Valider un accueil',
+			icon: 'M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 12h10',
+			writeOnly: true
+		},
+		{
 			href: '/admin/members',
 			label: 'Membres',
 			icon: 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z'
@@ -27,6 +40,7 @@
 		{
 			href: '/admin/memberships',
 			label: 'Cotisations',
+			financesOnly: true,
 			icon: 'M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z'
 		},
 		{
@@ -47,6 +61,7 @@
 		{
 			href: '/admin/donations',
 			label: 'Dons & CERFA',
+			financesOnly: true,
 			icon: 'M21 11.25v8.25a1.5 1.5 0 01-1.5 1.5H4.5a1.5 1.5 0 01-1.5-1.5v-8.25M12 4.875A2.625 2.625 0 109.375 7.5H12m0-2.625V7.5m0-2.625A2.625 2.625 0 1114.625 7.5H12m0 0V7.5m-1.5-5.25v5.25m0 0H12m0 0h1.5m-1.5 0H12m3.75 6H12m0 0H8.25m3.75 0v3m0-3v-3m0 3h3.75m-3.75 0h-3.75m0-3h3.75m-3.75 0H8.25m9 3.75v3m0-3v-3m0 3h3.75m-3.75 0h-3.75'
 		},
 		{
@@ -74,7 +89,7 @@
 			.slice(0, 2);
 	}
 
-	const roleLabels = MEMBER_ROLE_LABELS;
+	const roleLabels = USER_ROLE_LABELS;
 </script>
 
 <div class="min-h-screen bg-lavender-light">
@@ -126,7 +141,9 @@
 			<p class="px-3 mb-3 text-[10px] font-bold text-primary/40 uppercase tracking-widest">Menu</p>
 			<ul class="space-y-1">
 				{#each navItems as item}
-					{#if !item.adminOnly || data.user?.role === 'admin'}
+					{#if (!item.adminOnly || data.user?.role === 'admin') &&
+						(!item.financesOnly || data.permissions.readFinances) &&
+						(!item.writeOnly || data.permissions.recordRepairs)}
 						<li>
 							<a
 								href={item.href}

@@ -60,6 +60,7 @@
 					}}
 					class="space-y-4"
 				>
+					<input type="hidden" name="redirect" value={data.redirect} />
 					<div>
 						<label for="email" class="label">Adresse email</label>
 						<input

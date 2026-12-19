@@ -1,17 +1,20 @@
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { desc, asc, ilike, or, eq, sql, and } from 'drizzle-orm';
+import { desc, asc, ilike, or, eq, sql, and, isNull, isNotNull } from 'drizzle-orm';
+import { canReadFinances } from '$lib/server/roles';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
+	const financesReadable = locals.user ? canReadFinances(locals.user.role) : false;
 	const search = url.searchParams.get('q') || '';
 	const status = url.searchParams.get('status') || '';
 	const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
 	const perPage = 25;
 	const offset = (page - 1) * perPage;
+	const showArchived = url.searchParams.get('archived') === '1';
 
 	// Construction de la requête avec filtres
-	const conditions = [];
+	const conditions = [showArchived ? isNotNull(schema.members.deletedAt) : isNull(schema.members.deletedAt)];
 
 	if (search) {
 		conditions.push(
@@ -19,7 +22,7 @@ export const load: PageServerLoad = async ({ url }) => {
 				ilike(schema.members.firstname, `%${search}%`),
 				ilike(schema.members.lastname, `%${search}%`),
 				ilike(schema.members.email, `%${search}%`)
-			)
+			)!
 		);
 	}
 
@@ -46,8 +49,11 @@ export const load: PageServerLoad = async ({ url }) => {
 			phoneMobile: schema.members.phoneMobile,
 			status: schema.members.status,
 			role: schema.members.role,
-			membershipEndsAt: schema.members.membershipEndsAt,
-			town: schema.members.town
+			membershipEndsAt: financesReadable
+				? schema.members.membershipEndsAt
+				: sql<string | null>`null`,
+			town: schema.members.town,
+			deletedAt: schema.members.deletedAt
 		})
 		.from(schema.members)
 		.where(whereClause)
@@ -62,7 +68,8 @@ export const load: PageServerLoad = async ({ url }) => {
 			draft: sql<number>`count(*) filter (where ${schema.members.status} = 'draft')::int`,
 			resigned: sql<number>`count(*) filter (where ${schema.members.status} = 'resigned')::int`
 		})
-		.from(schema.members);
+		.from(schema.members)
+		.where(isNull(schema.members.deletedAt));
 
 	return {
 		members: membersList,
@@ -72,6 +79,7 @@ export const load: PageServerLoad = async ({ url }) => {
 		totalPages: Math.ceil(total / perPage),
 		search,
 		status,
+		showArchived,
 		stats
 	};
 };

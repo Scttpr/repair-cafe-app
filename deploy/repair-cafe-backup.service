@@ -3,13 +3,19 @@ Description=Sauvegarde quotidienne PostgreSQL Repair Café
 Requires=docker.service
 After=docker.service
 
-# Exécuté par repair-cafe-backup.timer. Adapter WorkingDirectory au chemin
-# réel du clone. BACKUP_DIR pointe hors du clone pour survivre à un
-# re-clonage ; penser à inclusion dans la sauvegarde externe du VPS.
+# Exécuté par repair-cafe-backup.timer. Adapter WorkingDirectory et le
+# chemin d'EnvironmentFile au chemin réel du clone.
 # Sous Podman, remplacer docker.service par podman.service.
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/repair-cafe/repair-cafe-app
-Environment=BACKUP_DIR=/var/backups/repair-cafe
+# Charge le .env du projet (BACKUP_DIR, RETENTION_DAYS, BACKUP_HOOK...).
+# Le préfixe « - » rend le fichier optionnel : backup.sh recharge de toute
+# façon le .env lui-même et applique ses valeurs par défaut.
+# Attention : EnvironmentFile est prioritaire sur Environment= — régler
+# BACKUP_DIR dans le .env plutôt qu'en Environment= ci-dessous. Le faire
+# pointer hors du clone (ex. BACKUP_DIR=/var/backups/repair-cafe) pour
+# survivre à un re-clonage, et l'inclure dans la sauvegarde externe du VPS.
+EnvironmentFile=-/opt/repair-cafe/repair-cafe-app/.env
 ExecStart=/opt/repair-cafe/repair-cafe-app/scripts/backup.sh

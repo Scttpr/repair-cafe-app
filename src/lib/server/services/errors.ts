@@ -16,8 +16,11 @@
  *   }
  */
 export class BusinessRuleError extends Error {
-	constructor(message: string) {
+	readonly status: number;
+
+	constructor(message: string, status = 400) {
 		super(message);
 		this.name = 'BusinessRuleError';
+		this.status = status;
 	}
 }

@@ -23,7 +23,8 @@
 		default_membership_duration_months: "Durée d'adhésion (mois)",
 		default_session_location: 'Lieu des séances',
 		default_session_start: 'Heure de début par défaut',
-		default_session_end: 'Heure de fin par défaut'
+		default_session_end: 'Heure de fin par défaut',
+		co2_factor_kg_per_kg: 'Facteur CO₂ évité par kg d’objet (estimation)'
 	};
 </script>
 
@@ -31,16 +32,7 @@
 	<title>Paramètres — Repair Café</title>
 </svelte:head>
 
-{#if data.forbidden}
-	<div class="card p-8 text-center max-w-lg mx-auto">
-		<svg class="w-12 h-12 mx-auto text-primary/30 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-			<path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-		</svg>
-		<h1 class="font-black text-primary mb-2">Accès restreint</h1>
-		<p class="text-sm text-primary/60">Seuls les administrateurs peuvent accéder aux paramètres.</p>
-	</div>
-{:else}
-	<div class="space-y-6">
+<div class="space-y-6">
 		<div>
 			<h1 class="text-2xl font-black text-primary">Paramètres</h1>
 			<p class="text-sm text-primary/60 mt-1">Configuration de l'application et de l'association.</p>
@@ -200,4 +192,3 @@
 			</div>
 		{/if}
 	</div>
-{/if}

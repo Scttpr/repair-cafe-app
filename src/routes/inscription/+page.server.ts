@@ -6,6 +6,9 @@ import { inscriptionSchema, firstError } from '$lib/validation';
 import { clientIp, rateLimiter } from '$lib/server/rate-limit';
 import { todayStr } from '$lib/dates';
 import { registerForSession } from '$lib/server/services/inscription';
+import { notifySessionConfirmation } from '$lib/server/services/notifications';
+import { sendSessionConfirmationEmail } from '$lib/server/email';
+import { logger } from '$lib/server/logger';
 import QRCode from 'qrcode';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -88,13 +91,38 @@ export const actions: Actions = {
 			return fail(400, { error: result.error, values: raw });
 		}
 
+		let confirmationEmail: 'sent' | 'duplicate' | 'failed' | null = null;
+		let emailWarning: string | null = null;
+		if (result.consentEmail) {
+			try {
+				confirmationEmail = await notifySessionConfirmation(
+					{
+						attendanceId: result.attendanceId,
+						email: result.email,
+						firstname: result.firstname,
+						sessionDate: result.sessionDate,
+						sessionLocation: result.sessionLocation,
+						sessionLabel: result.sessionLabel,
+						isTraining: result.isTraining
+					},
+					sendSessionConfirmationEmail
+				);
+			} catch (error) {
+				confirmationEmail = 'failed';
+				emailWarning = 'Inscription enregistrée, mais le email de confirmation n’a pas pu être envoyé.';
+				logger.error('Échec email confirmation inscription', error);
+			}
+		}
+
 		return {
 			success: true,
-			firstname: data.firstname,
+			firstname: result.firstname,
 			sessionDate: result.sessionDate,
 			sessionLocation: result.sessionLocation,
 			sessionLabel: result.sessionLabel,
-			isTraining: result.isTraining
+			isTraining: result.isTraining,
+			confirmationEmail,
+			emailWarning
 		};
 	}
 };

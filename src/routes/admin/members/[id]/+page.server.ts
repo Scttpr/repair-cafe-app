@@ -1,17 +1,46 @@
 import { error } from '@sveltejs/kit';
-import { eq, desc } from 'drizzle-orm';
+import { eq, desc, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
+import {
+	canManageFinances,
+	canManageMembers,
+	canReadFinances as roleCanReadFinances
+} from '$lib/server/roles';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, locals }) => {
+	const financesReadable = locals.user ? roleCanReadFinances(locals.user.role) : false;
 	const memberId = parseInt(params.id, 10);
 	if (isNaN(memberId)) {
 		error(404, 'Membre introuvable');
 	}
 
 	const [member] = await db
-		.select()
+		.select({
+			id: schema.members.id,
+			civility: schema.members.civility,
+			firstname: schema.members.firstname,
+			lastname: schema.members.lastname,
+			email: schema.members.email,
+			phoneMobile: schema.members.phoneMobile,
+			phonePerso: schema.members.phonePerso,
+			address: schema.members.address,
+			zip: schema.members.zip,
+			town: schema.members.town,
+			status: schema.members.status,
+			role: schema.members.role,
+			membershipEndsAt: financesReadable
+				? schema.members.membershipEndsAt
+				: sql<string | null>`null`,
+			consentEmail: schema.members.consentEmail,
+			consentSms: schema.members.consentSms,
+			provenance: schema.members.provenance,
+			secteurGeo: schema.members.secteurGeo,
+			notes: schema.members.notes,
+			createdAt: schema.members.createdAt,
+			deletedAt: schema.members.deletedAt
+		})
 		.from(schema.members)
 		.where(eq(schema.members.id, memberId))
 		.limit(1);
@@ -20,12 +49,14 @@ export const load: PageServerLoad = async ({ params }) => {
 		error(404, 'Membre introuvable');
 	}
 
-	// Cotisations du membre
-	const memberships = await db
-		.select()
-		.from(schema.memberships)
-		.where(eq(schema.memberships.memberId, memberId))
-		.orderBy(desc(schema.memberships.startDate));
+	// Les données financières ne sont ni lues ni sérialisées pour un bénévole.
+	const memberships = financesReadable
+		? await db
+				.select()
+				.from(schema.memberships)
+				.where(eq(schema.memberships.memberId, memberId))
+				.orderBy(desc(schema.memberships.startDate))
+		: [];
 
 	// Réparations du membre
 	const repairs = await db
@@ -57,12 +88,13 @@ export const load: PageServerLoad = async ({ params }) => {
 		.where(eq(schema.attendances.memberId, memberId))
 		.orderBy(desc(schema.sessions.date));
 
-	// Dons du membre
-	const donations = await db
-		.select()
-		.from(schema.donations)
-		.where(eq(schema.donations.memberId, memberId))
-		.orderBy(desc(schema.donations.donationDate));
+	const donations = financesReadable
+		? await db
+				.select()
+				.from(schema.donations)
+				.where(eq(schema.donations.memberId, memberId))
+				.orderBy(desc(schema.donations.donationDate))
+		: [];
 
 	// Totaux
 	const totalMemberships = memberships.reduce((s, m) => s + parseFloat(m.amount), 0);
@@ -72,6 +104,11 @@ export const load: PageServerLoad = async ({ params }) => {
 
 	return {
 		member,
+		permissions: {
+			readFinances: financesReadable,
+			manageFinances: locals.user ? canManageFinances(locals.user.role) : false,
+			manageMembers: locals.user ? canManageMembers(locals.user.role) : false
+		},
 		memberships,
 		repairs,
 		attendances,

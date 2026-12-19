@@ -7,6 +7,7 @@ import {
 	timestamp,
 	decimal,
 	date,
+	jsonb,
 	pgEnum,
 	uniqueIndex,
 	index
@@ -29,6 +30,12 @@ export const repairResultEnum = pgEnum('repair_result', [
 export const sessionTypeEnum = pgEnum('session_type', ['repair', 'training', 'meeting', 'other']);
 export const userRoleEnum = pgEnum('user_role', ['admin', 'treasurer', 'volunteer', 'viewer']);
 export const tableRoleEnum = pgEnum('table_role', ['responsable', 'secondaire', 'formation']);
+export const arrivalRequestStatusEnum = pgEnum('arrival_request_status', [
+	'pending',
+	'validated',
+	'rejected',
+	'expired'
+]);
 
 // ---------------------------------------------------------------------------
 // Members (adhérents)
@@ -74,12 +81,14 @@ export const members = pgTable(
 		// Timestamps
 		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 		updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-		validatedAt: timestamp('validated_at', { withTimezone: true })
+		validatedAt: timestamp('validated_at', { withTimezone: true }),
+		deletedAt: timestamp('deleted_at', { withTimezone: true })
 	},
 	(table) => [
 		uniqueIndex('members_email_idx').on(table.email),
 		index('members_lastname_idx').on(table.lastname),
-		index('members_status_idx').on(table.status)
+		index('members_status_idx').on(table.status),
+		index('members_deleted_at_idx').on(table.deletedAt)
 	]
 );
 
@@ -95,7 +104,7 @@ export const memberships = pgTable(
 
 		memberId: integer('member_id')
 			.notNull()
-			.references(() => members.id, { onDelete: 'cascade' }),
+			.references(() => members.id, { onDelete: 'restrict' }),
 
 		amount: decimal('amount', { precision: 10, scale: 2 }).notNull(),
 		startDate: date('start_date').notNull(),
@@ -177,7 +186,7 @@ export const repairs = pgTable(
 		id: serial('id').primaryKey(),
 		oldDolibarrId: integer('old_dolibarr_id').unique(),
 
-		memberId: integer('member_id').references(() => members.id, { onDelete: 'set null' }),
+		memberId: integer('member_id').references(() => members.id, { onDelete: 'restrict' }),
 		sessionId: integer('session_id').references(() => sessions.id, { onDelete: 'set null' }),
 		tableId: integer('table_id').references(() => sessionTables.id, { onDelete: 'set null' }),
 
@@ -196,7 +205,7 @@ export const repairs = pgTable(
 
 		// Réparateur (peut être un membre ou un texte libre)
 		repairerMemberId: integer('repairer_member_id').references(() => members.id, {
-			onDelete: 'set null'
+			onDelete: 'restrict'
 		}),
 		repairerName: text('repairer_name'),
 
@@ -225,7 +234,7 @@ export const attendances = pgTable(
 
 		memberId: integer('member_id')
 			.notNull()
-			.references(() => members.id, { onDelete: 'cascade' }),
+			.references(() => members.id, { onDelete: 'restrict' }),
 		sessionId: integer('session_id')
 			.notNull()
 			.references(() => sessions.id, { onDelete: 'cascade' }),
@@ -256,7 +265,7 @@ export const donations = pgTable(
 		id: serial('id').primaryKey(),
 
 		// Donateur (peut être un membre ou un externe)
-		memberId: integer('member_id').references(() => members.id, { onDelete: 'set null' }),
+		memberId: integer('member_id').references(() => members.id, { onDelete: 'restrict' }),
 
 		// Infos donateur (remplies si non membre, ou snapshot pour le reçu)
 		donorFirstname: text('donor_firstname').notNull(),
@@ -271,10 +280,12 @@ export const donations = pgTable(
 		donationDate: date('donation_date').notNull(),
 		paymentMethod: text('payment_method'), // cash, check, transfer, helloasso
 
-		// CERFA / Reçu fiscal
-		cerfaNumber: integer('cerfa_number').unique(), // numéro séquentiel du registre
+		// CERFA / Reçu fiscal : numéro unique par année et snapshot immuable.
+		cerfaNumber: integer('cerfa_number'),
+		cerfaYear: integer('cerfa_year'),
 		cerfaGeneratedAt: timestamp('cerfa_generated_at', { withTimezone: true }),
-		cerfaPdfPath: text('cerfa_pdf_path'), // chemin du PDF généré
+		cerfaSnapshot: jsonb('cerfa_snapshot'),
+		cerfaPdfPath: text('cerfa_pdf_path'), // anciennement utilisé, conservé pour compatibilité
 
 		notes: text('notes'),
 
@@ -283,7 +294,8 @@ export const donations = pgTable(
 	(table) => [
 		index('donations_member_idx').on(table.memberId),
 		index('donations_date_idx').on(table.donationDate),
-		index('donations_cerfa_idx').on(table.cerfaNumber)
+		index('donations_cerfa_idx').on(table.cerfaNumber),
+		uniqueIndex('donations_cerfa_year_number_idx').on(table.cerfaYear, table.cerfaNumber)
 	]
 );
 
@@ -301,7 +313,7 @@ export const users = pgTable(
 		role: userRoleEnum('role').default('viewer').notNull(),
 
 		// Lien optionnel vers une fiche membre
-		memberId: integer('member_id').references(() => members.id, { onDelete: 'set null' }),
+		memberId: integer('member_id').references(() => members.id, { onDelete: 'restrict' }),
 
 		active: boolean('active').default(true).notNull(),
 
@@ -346,6 +358,108 @@ export const magicLinks = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Demandes d'accueil — dépôt public puis validation par un utilisateur authentifié
+// ---------------------------------------------------------------------------
+
+export const arrivalRequests = pgTable(
+	'arrival_requests',
+	{
+		id: serial('id').primaryKey(),
+		clientRequestId: text('client_request_id').notNull().unique(),
+		tokenHash: text('token_hash').notNull().unique(),
+		status: arrivalRequestStatusEnum('status').default('pending').notNull(),
+		sessionId: integer('session_id').references(() => sessions.id, { onDelete: 'set null' }),
+
+		// Données déclarées par le visiteur. Elles ne sont visibles que dans l'admin.
+		firstname: text('firstname').notNull(),
+		lastname: text('lastname').notNull(),
+		email: text('email').notNull(),
+		phoneMobile: text('phone_mobile'),
+		address: text('address'),
+		zip: text('zip'),
+		town: text('town'),
+		consentEmail: boolean('consent_email').default(false).notNull(),
+
+		// Déclarations à confirmer par l'accueil, jamais des paiements à ce stade.
+		cotisationAmount: decimal('cotisation_amount', { precision: 10, scale: 2 }),
+		cotisationPaymentMethod: text('cotisation_payment_method'),
+		donAmount: decimal('don_amount', { precision: 10, scale: 2 }),
+		donPaymentMethod: text('don_payment_method'),
+		donAddress: text('don_address'),
+		donZip: text('don_zip'),
+		donTown: text('don_town'),
+
+		objectDescription: text('object_description').notNull(),
+		category: text('category'),
+		breakageDescription: text('breakage_description'),
+
+		expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+		updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+		validatedAt: timestamp('validated_at', { withTimezone: true }),
+		validatedByUserId: integer('validated_by_user_id').references(() => users.id, {
+			onDelete: 'set null'
+		}),
+		rejectionReason: text('rejection_reason'),
+
+		memberId: integer('member_id').references(() => members.id, { onDelete: 'restrict' }),
+		repairId: integer('repair_id').references(() => repairs.id, { onDelete: 'set null' }),
+		donationId: integer('donation_id').references(() => donations.id, { onDelete: 'set null' }),
+		tableId: integer('table_id').references(() => sessionTables.id, { onDelete: 'set null' })
+	},
+	(table) => [
+		index('arrival_requests_token_idx').on(table.tokenHash),
+		index('arrival_requests_status_idx').on(table.status),
+		index('arrival_requests_session_idx').on(table.sessionId)
+	]
+);
+
+// ---------------------------------------------------------------------------
+// Journal d'audit append-only pour les opérations sensibles
+// ---------------------------------------------------------------------------
+
+export const auditLogs = pgTable(
+	'audit_logs',
+	{
+		id: serial('id').primaryKey(),
+		actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+		action: text('action').notNull(),
+		entityType: text('entity_type').notNull(),
+		entityId: text('entity_id').notNull(),
+		metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+	},
+	(table) => [
+		index('audit_logs_entity_idx').on(table.entityType, table.entityId),
+		index('audit_logs_created_at_idx').on(table.createdAt)
+	]
+);
+
+// ---------------------------------------------------------------------------
+// Notifications — déduplication technique, sans adresse email en clair
+// ---------------------------------------------------------------------------
+
+export const notificationLogs = pgTable(
+	'notification_logs',
+	{
+		id: serial('id').primaryKey(),
+		type: text('type').notNull(),
+		entityType: text('entity_type').notNull(),
+		entityId: text('entity_id').notNull(),
+		period: text('period').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+	},
+	(table) => [
+		uniqueIndex('notification_logs_unique').on(
+			table.type,
+			table.entityType,
+			table.entityId,
+			table.period
+		)
+	]
+);
+
+// ---------------------------------------------------------------------------
 // Settings (paramètres de l'association)
 // ---------------------------------------------------------------------------
 
@@ -373,3 +487,4 @@ export type Member = typeof members.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Repair = typeof repairs.$inferSelect;
 export type User = typeof users.$inferSelect;
+export type ArrivalRequest = typeof arrivalRequests.$inferSelect;

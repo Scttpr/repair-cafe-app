@@ -13,6 +13,16 @@ const civilitySchema = z.enum(['mr', 'mme', 'mlle']);
 const memberStatusSchema = z.enum(['active', 'draft', 'resigned']);
 const memberRoleSchema = z.enum(['member', 'volunteer', 'board', 'admin']);
 
+const isoDateSchema = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/, 'Date ISO attendue')
+	.refine((value) => {
+		const date = new Date(`${value}T00:00:00Z`);
+		return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+	}, 'Date invalide');
+
+const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Heure invalide');
+
 export const memberSchema = z.object({
 	civility: civilitySchema.optional().nullable(),
 	firstname: z.string().min(1, 'Prénom requis').max(100),
@@ -25,7 +35,7 @@ export const memberSchema = z.object({
 	town: z.string().max(100).optional().nullable(),
 	status: memberStatusSchema.default('draft'),
 	role: memberRoleSchema.default('member'),
-	membershipEndsAt: z.string().optional().nullable(),
+	membershipEndsAt: isoDateSchema.optional().nullable(),
 	consentEmail: z.boolean().default(false),
 	consentSms: z.boolean().default(false),
 	notes: z.string().max(2000).optional().nullable()
@@ -38,12 +48,15 @@ export const memberSchema = z.object({
 export const membershipSchema = z.object({
 	memberId: z.coerce.number().int().positive('Membre requis'),
 	amount: z.coerce.number().positive('Montant invalide').max(100000, 'Montant trop élevé'),
-	startDate: z.string().min(1, 'Date de début requise'),
-	endDate: z.string().min(1, 'Date de fin requise'),
-	paymentDate: z.string().optional().nullable(),
+	startDate: isoDateSchema,
+	endDate: isoDateSchema,
+	paymentDate: isoDateSchema.optional().nullable(),
 	label: z.string().max(200).optional().nullable(),
 	paymentMethod: z.string().max(50).optional().nullable(),
 	notes: z.string().max(1000).optional().nullable()
+}).refine((data) => data.endDate > data.startDate, {
+	message: 'La fin de cotisation doit être postérieure à son début',
+	path: ['endDate']
 });
 
 // ---------------------------------------------------------------------------
@@ -54,14 +67,17 @@ const sessionTypeSchema = z.enum(['repair', 'training', 'meeting', 'other']);
 
 export const sessionSchema = z.object({
 	type: sessionTypeSchema.default('repair'),
-	date: z.string().min(1, 'Date requise'),
-	startTime: z.string().optional().nullable(),
-	endTime: z.string().optional().nullable(),
+	date: isoDateSchema,
+	startTime: timeSchema.optional().nullable(),
+	endTime: timeSchema.optional().nullable(),
 	location: z.string().max(200).optional().nullable(),
 	label: z.string().max(200).optional().nullable(),
 	notes: z.string().max(2000).optional().nullable(),
 	trainerName: z.string().max(100).optional().nullable(),
 	maxParticipants: z.coerce.number().int().positive().max(500).optional().nullable()
+}).refine((data) => !data.startTime || !data.endTime || data.endTime > data.startTime, {
+	message: "L'heure de fin doit être postérieure à l'heure de début",
+	path: ['endTime']
 });
 
 // ---------------------------------------------------------------------------
@@ -84,10 +100,19 @@ export const quickRepairSchema = z.object({
 	tableId: z.coerce.number().int().positive().optional().nullable(),
 	breakageDescription: z.string().max(1000).optional().nullable(),
 	result: repairResultSchema.optional().nullable(),
+	resolutionNotes: z.string().max(2000).optional().nullable(),
 	weightKg: z.coerce.number().positive().max(10000).optional().nullable(),
+	co2SavedKg: z.coerce.number().nonnegative().max(100000).optional().nullable(),
 	repairerName: z.string().max(100).optional().nullable(),
 	notes: z.string().max(2000).optional().nullable()
 });
+
+export const repairDetailsSchema = quickRepairSchema.refine(
+	(data) => !data.tableId || Boolean(data.sessionId),
+	{ message: 'Séance requise avec une table', path: ['sessionId'] }
+);
+
+export type RepairDetailsInput = z.input<typeof repairDetailsSchema>;
 
 /** Attribution d'un réparateur à une fiche réparation. */
 export const repairAssignSchema = z.object({
@@ -134,7 +159,7 @@ export const donationSchema = z.object({
 	donorZip: z.string().max(10).optional().nullable(),
 	donorTown: z.string().max(100).optional().nullable(),
 	amount: z.coerce.number().positive('Montant invalide').max(1000000, 'Montant trop élevé'),
-	donationDate: z.string().min(1, 'Date requise'),
+	donationDate: isoDateSchema,
 	paymentMethod: z.string().max(50).optional().nullable(),
 	notes: z.string().max(1000).optional().nullable()
 });
@@ -160,53 +185,70 @@ export type InscriptionInput = z.input<typeof inscriptionSchema>;
 // Accueil en permanence (formulaire public d'arrivée)
 // ---------------------------------------------------------------------------
 
-export const accueilLookupSchema = z.object({
-	email: z.string().min(1, 'Email requis').email('Email invalide'),
-	lastname: z.string().min(1, 'Nom requis').max(100)
-});
+const optionalAmount = (max: number) =>
+	z.coerce.number().positive('Montant invalide').max(max, 'Montant trop élevé').optional();
 
+/** Dépôt public : aucune écriture métier n'est effectuée à cette étape. */
 export const accueilSchema = z.object({
-	// Identification (toujours requis : le serveur en déduit le membre)
-	email: z.string().min(1, 'Email requis').email('Email invalide'),
+	clientRequestId: z.string().uuid('Identifiant de demande invalide'),
+	firstname: z.string().min(1, 'Prénom requis').max(100),
 	lastname: z.string().min(1, 'Nom requis').max(100),
-
-	// Nouveaux membres (requis si le membre n'existe pas — vérifié côté serveur)
-	firstname: z.string().max(100).optional(),
+	email: z.string().min(1, 'Email requis').email('Email invalide'),
 	phoneMobile: z.string().max(20).optional(),
 	address: z.string().max(300).optional(),
 	zip: z.string().max(10).optional(),
 	town: z.string().max(100).optional(),
 	consentEmail: z.boolean().default(false),
-
-	// Cotisation (requise si nouvelle adhésion ou cotisation expirée — serveur)
-	cotisationAmount: z.coerce
-		.number()
-		.positive('Montant de cotisation invalide')
-		.max(100000, 'Montant trop élevé')
-		.optional(),
+	cotisationAmount: optionalAmount(100000),
 	cotisationPaymentMethod: z.string().max(50).optional(),
-
-	// Don optionnel (+ adresse pour le reçu fiscal si absente de la fiche)
-	donAmount: z.coerce
-		.number()
-		.positive('Montant du don invalide')
-		.max(1000000, 'Montant trop élevé')
-		.optional(),
+	donAmount: optionalAmount(1000000),
 	donPaymentMethod: z.string().max(50).optional(),
 	donAddress: z.string().max(300).optional(),
 	donZip: z.string().max(10).optional(),
 	donTown: z.string().max(100).optional(),
-
-	// Fiche objet minimale (toujours requise)
 	objectDescription: z.string().min(1, "Description de l'objet requise").max(300),
 	category: z.string().max(50).optional(),
-	breakageDescription: z.string().max(1000).optional(),
-
-	// Vue courante côté client (pour réafficher la bonne étape après erreur)
-	view: z.string().max(20).optional()
+	breakageDescription: z.string().max(1000).optional()
 });
 
 export type AccueilInput = z.input<typeof accueilSchema>;
+
+/** Données relues, corrigées et validées par un membre de l'équipe authentifié. */
+export const arrivalValidationSchema = z.object({
+	sessionId: z.coerce.number().int().positive('Séance requise'),
+	tableId: z.coerce.number().int().positive('Table requise pour orienter le visiteur'),
+	firstname: z.string().min(1, 'Prénom requis').max(100),
+	lastname: z.string().min(1, 'Nom requis').max(100),
+	email: z.string().email('Email invalide'),
+	phoneMobile: z.string().max(20).optional(),
+	address: z.string().max(300).optional(),
+	zip: z.string().max(10).optional(),
+	town: z.string().max(100).optional(),
+	consentEmail: z.boolean().default(false),
+	cotisationAmount: optionalAmount(100000),
+	cotisationPaymentMethod: z.string().max(50).optional(),
+	cotisationStartDate: isoDateSchema,
+	cotisationEndDate: isoDateSchema,
+	cotisationPaymentDate: isoDateSchema.optional(),
+	donAmount: optionalAmount(1000000),
+	donPaymentMethod: z.string().max(50).optional(),
+	donAddress: z.string().max(300).optional(),
+	donZip: z.string().max(10).optional(),
+	donTown: z.string().max(100).optional(),
+	objectDescription: z.string().min(1, "Description de l'objet requise").max(300),
+	category: z.string().max(50).optional(),
+	breakageDescription: z.string().max(1000).optional(),
+	notes: z.string().max(2000).optional()
+}).refine((data) => data.cotisationEndDate > data.cotisationStartDate, {
+	message: 'La fin de cotisation doit être postérieure à son début',
+	path: ['cotisationEndDate']
+});
+
+export const arrivalRejectSchema = z.object({
+	reason: z.string().min(3, 'Motif requis').max(500)
+});
+
+export type ArrivalValidationInput = z.input<typeof arrivalValidationSchema>;
 
 // ---------------------------------------------------------------------------
 // Utilitaires

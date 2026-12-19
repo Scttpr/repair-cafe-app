@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { PAYMENT_METHODS } from '$lib/constants';
-	import { isoDate } from '$lib/dates';
+	import { addMonths } from '$lib/dates';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -20,19 +20,16 @@
 	// capture intentionnelle (champs éditables par l'utilisateur).
 	// svelte-ignore state_referenced_locally
 	let memberId = $state(String(data.preselectedMember ?? fv('memberId') ?? ''));
-	let amount = $state(fv('amount') || '10');
+	// svelte-ignore state_referenced_locally
+	let amount = $state(fv('amount') || data.defaultAmount);
 	// svelte-ignore state_referenced_locally
 	let startDate = $state(fv('startDate') || data.defaultStartDate);
 	// svelte-ignore state_referenced_locally
 	let endDate = $state(fv('endDate') || data.defaultEndDate);
 
-	// Auto-calcul date de fin = début + 1 an
+	// Auto-calcul avec la durée configurée par l'association.
 	function updateEndDate() {
-		if (startDate) {
-			const d = new Date(startDate);
-			d.setFullYear(d.getFullYear() + 1);
-			endDate = isoDate(d);
-		}
+		if (startDate) endDate = addMonths(startDate, data.defaultDurationMonths);
 	}
 </script>
 

@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { normName } from '$lib/text';
@@ -15,6 +15,10 @@ export type RegisterForSessionResult =
 			sessionDate: string;
 			sessionLocation: string | null;
 			sessionLabel: string | null;
+			attendanceId: number;
+			consentEmail: boolean;
+			firstname: string;
+			email: string;
 	  }
 	| { ok: false; error: string };
 
@@ -50,24 +54,15 @@ export async function registerForSession(
 				throw new BusinessRuleError('Séance introuvable');
 			}
 
-			// Contrôle de jauge pour les formations (avant toute écriture)
-			if (session.type === 'training' && session.maxParticipants !== null) {
-				const [count] = await tx
-					.select({ count: sql<number>`count(*)::int` })
-					.from(schema.attendances)
-					.where(eq(schema.attendances.sessionId, session.id));
-				if (count.count >= session.maxParticipants) {
-					throw new BusinessRuleError(
-						"Cette formation est complète. Contactez-nous pour être mis sur liste d'attente."
-					);
-				}
+			if (session.type !== 'repair' && session.type !== 'training') {
+				throw new BusinessRuleError("Ce type de séance n'est pas ouvert à l'inscription publique");
 			}
-
 			const isTraining = session.type === 'training';
 
 			// Identifier ou créer le membre (règle anti-usurpation : le nom doit
 			// correspondre pour une fiche existante, qui n'est jamais modifiée)
-			const existing = await findMemberByEmail(data.email, tx);
+			const email = data.email.trim().toLowerCase();
+			const existing = await findMemberByEmail(email, tx);
 			let memberId: number;
 
 			if (existing) {
@@ -83,7 +78,7 @@ export async function registerForSession(
 					.values({
 						firstname: data.firstname,
 						lastname: data.lastname.toUpperCase(),
-						email: data.email,
+						email,
 						status: 'draft',
 						consentEmail: data.consentEmail,
 						notes: data.notes ?? null
@@ -101,7 +96,8 @@ export async function registerForSession(
 					notes:
 						!isTraining && data.objectDescription
 							? `Objet apporté : ${data.objectDescription}${data.category ? ` (${data.category})` : ''}`
-							: null
+							: null,
+					expectedType: isTraining ? 'training' : 'repair'
 				},
 				tx
 			);
@@ -109,27 +105,58 @@ export async function registerForSession(
 				throw new BusinessRuleError(attendance.error);
 			}
 
-			// Pour une permanence Repair Café uniquement : pré-créer la fiche réparation
+			// Pour une permanence Repair Café uniquement : pré-créer la fiche réparation.
+			// Un retry de la même soumission ne duplique pas l'objet.
 			if (!isTraining && data.objectDescription) {
-				await recordRepair(
-					{
-						memberId,
-						sessionId: data.sessionId,
-						objectDescription: data.objectDescription,
-						category: data.category ?? null,
-						result: 'in_progress',
-						notes: 'Pré-inscription en ligne'
-					},
-					tx
-				);
+				const [existingRepair] = await tx
+					.select({ id: schema.repairs.id })
+					.from(schema.repairs)
+					.where(
+						and(
+							eq(schema.repairs.memberId, memberId),
+							eq(schema.repairs.sessionId, data.sessionId),
+							eq(schema.repairs.objectDescription, data.objectDescription),
+							eq(schema.repairs.notes, 'Pré-inscription en ligne')
+						)
+					)
+					.limit(1);
+				if (!existingRepair) {
+					await recordRepair(
+						{
+							memberId,
+							sessionId: data.sessionId,
+							objectDescription: data.objectDescription,
+							category: data.category ?? null,
+							result: 'in_progress',
+							notes: 'Pré-inscription en ligne'
+						},
+						tx
+					);
+				}
 			}
+
+			const [attendanceRow] = await tx
+				.select({ id: schema.attendances.id })
+				.from(schema.attendances)
+				.where(
+					and(
+						eq(schema.attendances.sessionId, data.sessionId),
+						eq(schema.attendances.memberId, memberId)
+					)
+				)
+				.limit(1);
+			if (!attendanceRow) throw new BusinessRuleError('Participation introuvable après inscription');
 
 			return {
 				ok: true,
 				isTraining,
 				sessionDate: session.date,
 				sessionLocation: session.location,
-				sessionLabel: session.label
+				sessionLabel: session.label,
+				attendanceId: attendanceRow.id,
+				consentEmail: existing ? existing.consentEmail : (data.consentEmail ?? false),
+				firstname: existing?.firstname ?? data.firstname,
+				email: existing?.email ?? email
 			};
 		});
 	} catch (e) {

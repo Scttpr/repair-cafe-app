@@ -15,10 +15,18 @@ const client = postgres(TEST_DATABASE_URL, { prepare: false });
 
 export const testDb = drizzle(client, { schema });
 
-/** Vide toutes les tables dans l'ordre inverse des dépendances FK. */
+/**
+ * Vide toutes les tables dans l'ordre inverse des dépendances FK.
+ * arrival_requests et audit_logs sont listées en premier : elles référencent
+ * sessions, users, members, repairs, donations et session_tables.
+ * Nécessite une base de test migrée à jour (arrival_requests / audit_logs).
+ */
 export async function truncateAllTables(): Promise<void> {
 	await client`
 		TRUNCATE TABLE
+			notification_logs,
+			audit_logs,
+			arrival_requests,
 			attendances,
 			repairs,
 			donations,

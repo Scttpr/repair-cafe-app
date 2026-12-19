@@ -8,14 +8,12 @@ import {
 	setSessionTokenCookie
 } from '$lib/server/auth';
 import { eq } from 'drizzle-orm';
+import { safeInternalPath } from '$lib/server/tokens';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ url, cookies, locals }) => {
 	const token = url.searchParams.get('token');
-	const redirectParam = url.searchParams.get('redirect') || '/admin';
-	// Open redirect : n'accepter que des chemins internes (commençant par / mais pas //)
-	const redirectTo =
-		redirectParam.startsWith('/') && !redirectParam.startsWith('//') ? redirectParam : '/admin';
+	const redirectTo = safeInternalPath(url.searchParams.get('redirect'));
 
 	if (!token) {
 		redirect(303, '/login?error=missing_token');

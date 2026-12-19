@@ -56,16 +56,19 @@
 				{data.stats.active} actifs · {data.stats.draft} brouillons · {data.stats.resigned} résiliés
 			</p>
 		</div>
-		<a href="/admin/members/new" class="btn-primary">
-			<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-			</svg>
-			Nouveau membre
-		</a>
+		{#if data.permissions.manageMembers}
+			<a href="/admin/members/new" class="btn-primary">
+				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+				</svg>
+				Nouveau membre
+			</a>
+		{/if}
 	</div>
 
 	<!-- Filtres -->
 	<form method="GET" class="card p-4 flex flex-col sm:flex-row gap-3">
+		{#if data.showArchived}<input type="hidden" name="archived" value="1" />{/if}
 		<div class="flex-1">
 			<label for="q" class="sr-only">Rechercher</label>
 			<input
@@ -87,6 +90,9 @@
 			</select>
 		</div>
 		<button type="submit" class="btn-secondary">Filtrer</button>
+		<a href={data.showArchived ? '/admin/members' : '/admin/members?archived=1'} class="btn-ghost">
+			{data.showArchived ? 'Voir les membres actifs' : 'Voir les archives'}
+		</a>
 		{#if data.search || data.status}
 			<a href="/admin/members" class="btn-ghost">Réinitialiser</a>
 		{/if}
@@ -103,7 +109,9 @@
 							<th scope="col" class="hidden md:table-cell">Contact</th>
 							<th scope="col" class="hidden sm:table-cell">Ville</th>
 							<th scope="col">Statut</th>
-							<th scope="col" class="hidden lg:table-cell">Adhésion</th>
+							{#if data.permissions.readFinances}
+								<th scope="col" class="hidden lg:table-cell">Adhésion</th>
+							{/if}
 							<th scope="col"><span class="sr-only">Actions</span></th>
 						</tr>
 					</thead>
@@ -117,6 +125,7 @@
 									{#if member.role !== 'member'}
 										<span class="badge bg-primary-50 text-primary ml-2">{roleLabels[member.role]}</span>
 									{/if}
+									{#if member.deletedAt}<span class="badge badge-resigned ml-2">Archivé</span>{/if}
 								</td>
 								<td class="hidden md:table-cell">
 									{#if member.email}
@@ -130,6 +139,7 @@
 								<td>
 									<span class={statusClass(member.status)}>{statusLabel(member.status)}</span>
 								</td>
+								{#if data.permissions.readFinances}
 								<td class="hidden lg:table-cell">
 									{#if member.membershipEndsAt}
 										{#if isExpired(member.membershipEndsAt)}
@@ -145,6 +155,7 @@
 										<span class="text-sm text-primary/40">—</span>
 									{/if}
 								</td>
+								{/if}
 								<td class="text-right">
 									<a href="/admin/members/{member.id}" class="btn-ghost text-xs px-2 py-1">Voir</a>
 								</td>

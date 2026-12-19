@@ -57,12 +57,14 @@ export function formatNumber(value: number | string, decimals: number = 0): stri
 	}).format(n);
 }
 
-/** Numéro de reçu fiscal formaté pour affichage : « 2026-0042 ». */
-export function formatCerfaRef(year: number, cerfaNumber: number): string {
-	return `${year}-${String(cerfaNumber).padStart(4, '0')}`;
+/** Numéro de reçu fiscal formaté, avec préfixe optionnel : « RC-2026-0042 ». */
+export function formatCerfaRef(year: number, cerfaNumber: number, prefix = ''): string {
+	const normalizedPrefix = prefix.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16);
+	const reference = `${year}-${String(cerfaNumber).padStart(4, '0')}`;
+	return normalizedPrefix ? `${normalizedPrefix}-${reference}` : reference;
 }
 
 /** Nom de fichier PDF du reçu fiscal. */
-export function cerfaFilename(year: number, cerfaNumber: number): string {
-	return `recu-fiscal-${formatCerfaRef(year, cerfaNumber)}.pdf`;
+export function cerfaFilename(year: number, cerfaNumber: number, prefix = ''): string {
+	return `recu-fiscal-${formatCerfaRef(year, cerfaNumber, prefix)}.pdf`;
 }

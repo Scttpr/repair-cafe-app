@@ -41,9 +41,11 @@
 				{/if}
 			</div>
 		</div>
-		<button type="button" class="btn-outline text-sm" onclick={() => (editOpen = !editOpen)}>
-			{editOpen ? 'Fermer' : 'Modifier'}
-		</button>
+		{#if data.permissions.manageMembers}
+			<button type="button" class="btn-outline text-sm" onclick={() => (editOpen = !editOpen)}>
+				{editOpen ? 'Fermer' : 'Modifier'}
+			</button>
+		{/if}
 	</div>
 
 	{#if form?.error}
@@ -75,7 +77,7 @@
 	</div>
 
 	<!-- Formulaire d'édition -->
-	{#if editOpen}
+	{#if editOpen && data.permissions.manageMembers}
 		<form
 			method="POST"
 			action="?/update"
@@ -127,7 +129,7 @@
 				<textarea id="edit-notes" name="notes" rows="3" class="input">{training.notes ?? ''}</textarea>
 			</div>
 			<div class="flex items-center justify-between gap-3">
-				{#if data.user?.role === 'admin'}
+				{#if data.permissions.delete}
 					{#if confirmDelete}
 						<span class="flex items-center gap-2">
 							<span class="text-sm text-red-700">Confirmer ?</span>
@@ -176,14 +178,14 @@
 									{#if reg.phoneMobile}· {reg.phoneMobile}{/if}
 								</p>
 							</div>
-							<form method="POST" action="?/unregister" use:enhance>
+							{#if data.permissions.recordRepairs}<form method="POST" action="?/unregister" use:enhance>
 								<input type="hidden" name="attendanceId" value={reg.id} />
 								<button type="submit" class="text-primary/30 hover:text-red-500 p-1" aria-label="Désinscrire {reg.firstname} {reg.lastname}">
 									<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 										<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
 									</svg>
 								</button>
-							</form>
+							</form>{/if}
 						</li>
 					{/each}
 				</ul>
@@ -194,7 +196,7 @@
 
 		<!-- Ajouter un inscrit -->
 		<div class="space-y-4">
-			<form
+			{#if data.permissions.recordRepairs}<form
 				method="POST"
 				action="?/register"
 				use:enhance={() => {
@@ -232,7 +234,7 @@
 				{:else}
 					<p class="text-sm text-primary/40">Tous les membres actifs sont déjà inscrits.</p>
 				{/if}
-			</form>
+			</form>{/if}
 
 			<div class="card p-5 bg-lavender-light">
 				<h3 class="font-black text-primary mb-2">Inscription publique</h3>

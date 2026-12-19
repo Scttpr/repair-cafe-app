@@ -31,7 +31,9 @@
 				</p>
 			{/if}
 		</div>
-		<a href="/admin/sessions" class="btn-primary text-sm">Saisir depuis une séance</a>
+		{#if data.permissions.recordRepairs}
+			<a href="/admin/sessions" class="btn-primary text-sm">Saisir depuis une séance</a>
+		{/if}
 	</div>
 
 	<!-- Stats par année -->

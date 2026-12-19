@@ -1,6 +1,8 @@
-import { eq } from 'drizzle-orm';
-import { db, type DbOrTx } from '$lib/server/db';
+import { and, eq, isNull } from 'drizzle-orm';
+import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
+import { BusinessRuleError } from './errors';
+import { getSetting } from './settings';
 
 export interface RecordRepairInput {
 	sessionId?: number | null;
@@ -10,9 +12,65 @@ export interface RecordRepairInput {
 	category?: string | null;
 	breakageDescription?: string | null;
 	result?: 'repaired' | 'unrepairable' | 'in_progress' | 'abandoned' | 'pending_parts' | null;
+	resolutionNotes?: string | null;
 	weightKg?: string | null;
+	co2SavedKg?: string | null;
 	repairerName?: string | null;
 	notes?: string | null;
+}
+
+/** Valeur saisie prioritaire ; sinon estimation avec le facteur configurable. */
+export async function resolveCo2SavedKg(
+	weightKg: string | null | undefined,
+	explicitCo2Kg: string | null | undefined,
+	database: DbOrTx = db
+): Promise<string | null> {
+	if (explicitCo2Kg !== null && explicitCo2Kg !== undefined && explicitCo2Kg !== '') {
+		return explicitCo2Kg;
+	}
+	const weight = Number(weightKg);
+	if (!Number.isFinite(weight) || weight <= 0) return null;
+	const factor = Number(await getSetting('co2_factor_kg_per_kg', '1', database));
+	if (!Number.isFinite(factor) || factor < 0) return null;
+	return (weight * factor).toFixed(2);
+}
+
+async function assertRepairLinks(
+	input: Pick<RecordRepairInput, 'sessionId' | 'memberId' | 'tableId'>,
+	tx: DbOrTx
+): Promise<void> {
+	if (input.sessionId) {
+		const [session] = await tx
+			.select({ id: schema.sessions.id })
+			.from(schema.sessions)
+			.where(and(eq(schema.sessions.id, input.sessionId), eq(schema.sessions.type, 'repair')))
+			.limit(1);
+		if (!session) throw new BusinessRuleError('Séance Repair Café introuvable', 404);
+	}
+	if (input.tableId) {
+		if (!input.sessionId) {
+			throw new BusinessRuleError('Une table doit être rattachée à une séance', 400);
+		}
+		const [table] = await tx
+			.select({ id: schema.sessionTables.id })
+			.from(schema.sessionTables)
+			.where(
+				and(
+					eq(schema.sessionTables.id, input.tableId),
+					eq(schema.sessionTables.sessionId, input.sessionId)
+				)
+			)
+			.limit(1);
+		if (!table) throw new BusinessRuleError("La table n'appartient pas à cette séance", 400);
+	}
+	if (input.memberId) {
+		const [member] = await tx
+			.select({ id: schema.members.id })
+			.from(schema.members)
+			.where(and(eq(schema.members.id, input.memberId), isNull(schema.members.deletedAt)))
+			.limit(1);
+		if (!member) throw new BusinessRuleError('Membre introuvable ou archivé', 404);
+	}
 }
 
 /**
@@ -24,27 +82,84 @@ export async function recordRepair(
 	input: RecordRepairInput,
 	database: DbOrTx = db
 ): Promise<{ id: number }> {
-	const [repair] = await database
-		.insert(schema.repairs)
-		.values({
-			sessionId: input.sessionId ?? null,
-			memberId: input.memberId ?? null,
-			tableId: input.tableId ?? null,
-			objectDescription: input.objectDescription,
-			category: input.category ?? null,
-			breakageDescription: input.breakageDescription ?? null,
-			result: input.result ?? null,
-			weightKg: input.weightKg ?? null,
-			repairerName: input.repairerName ?? null,
-			notes: input.notes ?? null
-		})
-		.returning({ id: schema.repairs.id });
-	return repair;
+	return withTransaction(database, async (tx) => {
+		await assertRepairLinks(input, tx);
+
+		const [repair] = await tx
+			.insert(schema.repairs)
+			.values({
+				sessionId: input.sessionId ?? null,
+				memberId: input.memberId ?? null,
+				tableId: input.tableId ?? null,
+				objectDescription: input.objectDescription,
+				category: input.category ?? null,
+				breakageDescription: input.breakageDescription ?? null,
+				result: input.result ?? null,
+				resolutionNotes: input.resolutionNotes ?? null,
+				weightKg: input.weightKg ?? null,
+				co2SavedKg: input.co2SavedKg ?? null,
+				repairerName: input.repairerName ?? null,
+				notes: input.notes ?? null
+			})
+			.returning({ id: schema.repairs.id });
+		return repair;
+	});
 }
 
-/** Supprime une fiche réparation. */
-export async function removeRepair(repairId: number, database: DbOrTx = db): Promise<void> {
-	await database.delete(schema.repairs).where(eq(schema.repairs.id, repairId));
+/** Met à jour une fiche en revérifiant tous ses liens dans la même transaction. */
+export async function updateRepair(
+	repairId: number,
+	input: RecordRepairInput,
+	database: DbOrTx = db
+): Promise<boolean> {
+	return withTransaction(database, async (tx) => {
+		const [current] = await tx
+			.select({ id: schema.repairs.id })
+			.from(schema.repairs)
+			.where(eq(schema.repairs.id, repairId))
+			.limit(1)
+			.for('update');
+		if (!current) return false;
+		await assertRepairLinks(input, tx);
+
+		await tx
+			.update(schema.repairs)
+			.set({
+				sessionId: input.sessionId ?? null,
+				memberId: input.memberId ?? null,
+				tableId: input.tableId ?? null,
+				objectDescription: input.objectDescription,
+				category: input.category ?? null,
+				breakageDescription: input.breakageDescription ?? null,
+				result: input.result ?? null,
+				resolutionNotes: input.resolutionNotes ?? null,
+				weightKg: input.weightKg ?? null,
+				co2SavedKg: input.co2SavedKg ?? null,
+				repairerName: input.repairerName ?? null,
+				notes: input.notes ?? null,
+				updatedAt: new Date()
+			})
+			.where(eq(schema.repairs.id, repairId));
+		return true;
+	});
+}
+
+/** Supprime une fiche réparation, éventuellement scopée à sa séance. */
+export async function removeRepair(
+	repairId: number,
+	database: DbOrTx = db,
+	sessionId?: number
+): Promise<boolean> {
+	const rows = await database
+		.delete(schema.repairs)
+		.where(
+			and(
+				eq(schema.repairs.id, repairId),
+				sessionId === undefined ? undefined : eq(schema.repairs.sessionId, sessionId)
+			)
+		)
+		.returning({ id: schema.repairs.id });
+	return rows.length > 0;
 }
 
 /**
@@ -56,24 +171,37 @@ export async function assignRepairer(
 	input: { repairerMemberId?: number | null; repairerName?: string | null },
 	database: DbOrTx = db
 ): Promise<void> {
-	let finalRepairerName = input.repairerName || null;
-	if (input.repairerMemberId) {
-		const [member] = await database
-			.select({ firstname: schema.members.firstname, lastname: schema.members.lastname })
-			.from(schema.members)
-			.where(eq(schema.members.id, input.repairerMemberId))
+	return withTransaction(database, async (tx) => {
+		const [repair] = await tx
+			.select({ id: schema.repairs.id })
+			.from(schema.repairs)
+			.where(eq(schema.repairs.id, repairId))
 			.limit(1);
-		if (member) {
+		if (!repair) throw new BusinessRuleError('Réparation introuvable', 404);
+
+		let finalRepairerName = input.repairerName || null;
+		if (input.repairerMemberId) {
+			const [member] = await tx
+				.select({ firstname: schema.members.firstname, lastname: schema.members.lastname })
+				.from(schema.members)
+				.where(
+					and(
+						eq(schema.members.id, input.repairerMemberId),
+						isNull(schema.members.deletedAt)
+					)
+				)
+				.limit(1);
+			if (!member) throw new BusinessRuleError('Réparateur introuvable ou archivé', 404);
 			finalRepairerName = `${member.firstname} ${member.lastname}`;
 		}
-	}
 
-	await database
-		.update(schema.repairs)
-		.set({
-			repairerMemberId: input.repairerMemberId || null,
-			repairerName: finalRepairerName,
-			updatedAt: new Date()
-		})
-		.where(eq(schema.repairs.id, repairId));
+		await tx
+			.update(schema.repairs)
+			.set({
+				repairerMemberId: input.repairerMemberId || null,
+				repairerName: finalRepairerName,
+				updatedAt: new Date()
+			})
+			.where(eq(schema.repairs.id, repairId));
+	});
 }

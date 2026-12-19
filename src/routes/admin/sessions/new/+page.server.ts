@@ -1,14 +1,17 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { canRecordRepairs } from '$lib/server/roles';
 import { getSetting } from '$lib/server/services/settings';
 import { sessionSchema } from '$lib/validation';
 import { isoDate } from '$lib/dates';
+import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
+	assertAuthorized(locals.user, canRecordRepairs);
 	const now = new Date();
 	const dayOfWeek = now.getDay();
 	const daysUntilSaturday = (6 - dayOfWeek + 7) % 7 || 7;
@@ -48,6 +51,21 @@ export const actions: Actions = {
 			return fail(400, { error: parsed.error.issues[0].message, values: raw });
 		}
 
+		const data = parsed.data;
+		const [duplicate] = await db
+			.select({ id: schema.sessions.id })
+			.from(schema.sessions)
+			.where(
+				and(
+					eq(schema.sessions.type, 'repair'),
+					eq(schema.sessions.date, data.date),
+					sql`${schema.sessions.startTime} IS NOT DISTINCT FROM ${data.startTime}`,
+					sql`${schema.sessions.location} IS NOT DISTINCT FROM ${data.location}`
+				)
+			)
+			.limit(1);
+		if (duplicate) return fail(409, { error: 'Une séance identique existe déjà', values: raw });
+
 		const [session] = await db
 			.insert(schema.sessions)
 			.values({
@@ -60,6 +78,12 @@ export const actions: Actions = {
 				notes: parsed.data.notes
 			})
 			.returning({ id: schema.sessions.id });
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'session.created',
+			entityType: 'session',
+			entityId: session.id
+		});
 
 		redirect(303, `/admin/sessions/${session.id}`);
 	}

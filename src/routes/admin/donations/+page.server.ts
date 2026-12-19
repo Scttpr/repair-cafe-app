@@ -1,9 +1,12 @@
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, eq, sql } from 'drizzle-orm';
+import { assertAuthorized } from '$lib/server/guards';
+import { canReadFinances } from '$lib/server/roles';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
+	assertAuthorized(locals.user, canReadFinances);
 	const year = parseInt(url.searchParams.get('year') || new Date().getFullYear().toString(), 10);
 
 	const donationsList = await db

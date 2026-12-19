@@ -32,6 +32,11 @@ export function canManageFinances(userRole: Role): boolean {
 	return hasRole(userRole, 'treasurer');
 }
 
+/** Lecture financière : trésorier, admin et lecteur ; jamais le bénévole. */
+export function canReadFinances(userRole: Role): boolean {
+	return userRole === 'admin' || userRole === 'treasurer' || userRole === 'viewer';
+}
+
 /** Paramètres de l'application : admin uniquement. */
 export function canManageSettings(userRole: Role): boolean {
 	return hasRole(userRole, 'admin');

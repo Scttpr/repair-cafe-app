@@ -2,7 +2,15 @@ import nodemailer from 'nodemailer';
 import { dev } from '$app/environment';
 import { renderMagicLinkEmail } from './emails/magic-link';
 import { renderCerfaReceiptEmail } from './emails/cerfa-receipt';
-import { getAssocSettings } from './cerfa';
+import {
+	renderSessionConfirmationEmail,
+	type SessionConfirmationEmailData
+} from './emails/session-confirmation';
+import {
+	renderMembershipReminderEmail,
+	type MembershipReminderEmailData
+} from './emails/membership-reminder';
+import { getAssocSettings, type CerfaData } from './cerfa';
 
 const SMTP_HOST = process.env.SMTP_HOST || 'localhost';
 const SMTP_PORT = parseInt(process.env.SMTP_PORT || '1025', 10);
@@ -20,13 +28,20 @@ const transporter = nodemailer.createTransport({
 	tls: dev ? { rejectUnauthorized: false } : undefined
 });
 
-export async function sendMagicLinkEmail(email: string, token: string, userName?: string) {
-	const url = `${APP_URL}/auth/verify?token=${token}`;
+export async function sendMagicLinkEmail(
+	email: string,
+	token: string,
+	userName?: string,
+	redirectTo = '/admin'
+) {
+	const url = new URL('/auth/verify', APP_URL);
+	url.searchParams.set('token', token);
+	url.searchParams.set('redirect', redirectTo);
 	const settings = await getAssocSettings();
-	const { subject, text, html } = renderMagicLinkEmail(url, settings.name, userName);
+	const { subject, text, html } = renderMagicLinkEmail(url.toString(), settings.name, userName);
 
 	await transporter.sendMail({
-		from: `"${settings.name}" <${SMTP_FROM}>`,
+		from: { name: settings.name, address: SMTP_FROM },
 		to: email,
 		subject,
 		text,
@@ -34,29 +49,52 @@ export async function sendMagicLinkEmail(email: string, token: string, userName?
 	});
 }
 
-export async function sendCerfaEmail(
+export async function sendSessionConfirmationEmail(
 	email: string,
-	donorName: string,
-	amount: number,
-	cerfaNumber: number,
-	year: number,
-	pdfBuffer: Buffer
-) {
+	data: Omit<SessionConfirmationEmailData, 'assocName'>
+): Promise<void> {
 	const settings = await getAssocSettings();
-	const assocAddress = [settings.address, `${settings.zip} ${settings.town}`.trim()]
+	const rendered = renderSessionConfirmationEmail({ ...data, assocName: settings.name });
+	await transporter.sendMail({
+		from: { name: settings.name, address: SMTP_FROM },
+		to: email,
+		subject: rendered.subject,
+		text: rendered.text,
+		html: rendered.html
+	});
+}
+
+export async function sendMembershipReminderEmail(
+	email: string,
+	data: Omit<MembershipReminderEmailData, 'assocName'>
+): Promise<void> {
+	const settings = await getAssocSettings();
+	const rendered = renderMembershipReminderEmail({ ...data, assocName: settings.name });
+	await transporter.sendMail({
+		from: { name: settings.name, address: SMTP_FROM },
+		to: email,
+		subject: rendered.subject,
+		text: rendered.text,
+		html: rendered.html
+	});
+}
+
+export async function sendCerfaEmail(email: string, data: CerfaData, pdfBuffer: Buffer) {
+	const assocAddress = [data.assocAddress, `${data.assocZip} ${data.assocTown}`.trim()]
 		.filter(Boolean)
 		.join(', ');
 	const { subject, html, filename } = renderCerfaReceiptEmail({
-		donorName,
-		amount,
-		cerfaNumber,
-		year,
-		assocName: settings.name,
+		donorName: `${data.donorFirstname} ${data.donorLastname}`,
+		amount: data.amount,
+		cerfaNumber: data.cerfaNumber,
+		cerfaPrefix: data.cerfaPrefix,
+		year: data.year,
+		assocName: data.assocName,
 		assocAddress
 	});
 
 	await transporter.sendMail({
-		from: `"${settings.name}" <${SMTP_FROM}>`,
+		from: { name: data.assocName, address: SMTP_FROM },
 		to: email,
 		subject,
 		html,

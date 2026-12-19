@@ -39,7 +39,10 @@ const DEFAULT_SETTINGS = [
 	// Séances
 	{ key: 'default_session_location', value: '' },
 	{ key: 'default_session_start', value: '14:00' },
-	{ key: 'default_session_end', value: '18:00' }
+	{ key: 'default_session_end', value: '18:00' },
+
+	// Impact environnemental : estimation si le CO₂ n'est pas saisi manuellement
+	{ key: 'co2_factor_kg_per_kg', value: '1' }
 ];
 
 async function main() {

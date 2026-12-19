@@ -1,16 +1,22 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { eq, asc, sql } from 'drizzle-orm';
+import { and, eq, asc, isNull, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { attendanceSchema, sessionSchema, firstError } from '$lib/validation';
 import { authorize } from '$lib/server/guards';
 import { canDelete, canManageMembers, canRecordRepairs } from '$lib/server/roles';
-import { getCapacity, registerAttendance, unregisterAttendance } from '$lib/server/services/attendances';
+import { registerAttendance, unregisterAttendance } from '$lib/server/services/attendances';
+import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
+function parseTrainingId(value: string): number {
+	const sessionId = Number(value);
+	if (!Number.isInteger(sessionId) || sessionId <= 0) error(404, 'Formation introuvable');
+	return sessionId;
+}
+
 export const load: PageServerLoad = async ({ params }) => {
-	const sessionId = parseInt(params.id, 10);
-	if (isNaN(sessionId)) error(404, 'Formation introuvable');
+	const sessionId = parseTrainingId(params.id);
 
 	const [training] = await db
 		.select()
@@ -50,7 +56,7 @@ export const load: PageServerLoad = async ({ params }) => {
 			lastname: schema.members.lastname
 		})
 		.from(schema.members)
-		.where(eq(schema.members.status, 'active'))
+		.where(and(eq(schema.members.status, 'active'), isNull(schema.members.deletedAt)))
 		.orderBy(asc(schema.members.lastname));
 
 	const availableMembers = allActive.filter((m) => !registeredIds.includes(m.id));
@@ -70,16 +76,7 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
-		const sessionId = parseInt(params.id, 10);
-		if (isNaN(sessionId)) error(404, 'Formation introuvable');
-
-		// Vérifier que c'est bien une formation et que la jauge n'est pas atteinte
-		const capacity = await getCapacity(sessionId);
-		if (!capacity.exists || capacity.type !== 'training') error(404, 'Formation introuvable');
-		if (capacity.isFull) {
-			return fail(400, { error: 'Formation complète — jauge atteinte' });
-		}
-
+		const sessionId = parseTrainingId(params.id);
 		const formData = await request.formData();
 		const parsed = attendanceSchema.safeParse({
 			memberId: formData.get('memberId')?.toString() || '',
@@ -92,10 +89,12 @@ export const actions: Actions = {
 		const result = await registerAttendance({
 			sessionId,
 			memberId: parsed.data.memberId,
-			role: parsed.data.role || 'participant'
+			role: parsed.data.role || 'participant',
+			expectedType: 'training'
 		});
 		if (!result.ok) {
-			return fail(400, { error: result.error });
+			const status = result.error === 'Séance introuvable' ? 404 : 400;
+			return fail(status, { error: result.error });
 		}
 
 		return { success: true, registered: true };
@@ -105,11 +104,22 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canRecordRepairs);
 		if (denied) return denied;
 
+		const sessionId = parseTrainingId(params.id);
 		const formData = await request.formData();
-		const attendanceId = parseInt(formData.get('attendanceId')?.toString() || '', 10);
-		if (isNaN(attendanceId)) return fail(400, { error: 'ID invalide' });
+		const attendanceId = Number(formData.get('attendanceId'));
+		if (!Number.isInteger(attendanceId) || attendanceId <= 0) {
+			return fail(400, { error: 'ID invalide' });
+		}
 
-		await unregisterAttendance(attendanceId);
+		const removed = await unregisterAttendance(attendanceId, db, sessionId);
+		if (!removed) return fail(404, { error: 'Inscription introuvable dans cette formation' });
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'attendance.deleted',
+			entityType: 'attendance',
+			entityId: attendanceId,
+			metadata: { sessionId }
+		});
 		return { success: true };
 	},
 
@@ -117,8 +127,7 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canManageMembers);
 		if (denied) return denied;
 
-		const sessionId = parseInt(params.id, 10);
-		if (isNaN(sessionId)) error(404, 'Formation introuvable');
+		const sessionId = parseTrainingId(params.id);
 
 		const formData = await request.formData();
 		const raw = {
@@ -139,7 +148,16 @@ export const actions: Actions = {
 		}
 
 		const data = parsed.data;
-		await db
+		const [registrations] = await db
+			.select({ count: sql<number>`count(*)::int` })
+			.from(schema.attendances)
+			.where(eq(schema.attendances.sessionId, sessionId));
+		if (data.maxParticipants != null && data.maxParticipants < registrations.count) {
+			return fail(400, {
+				error: `La jauge ne peut pas être inférieure aux ${registrations.count} inscriptions existantes`
+			});
+		}
+		const updated = await db
 			.update(schema.sessions)
 			.set({
 				date: data.date,
@@ -151,7 +169,15 @@ export const actions: Actions = {
 				trainerName: data.trainerName,
 				maxParticipants: data.maxParticipants
 			})
-			.where(eq(schema.sessions.id, sessionId));
+			.where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.type, 'training')))
+			.returning({ id: schema.sessions.id });
+		if (updated.length === 0) error(404, 'Formation introuvable');
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'training.updated',
+			entityType: 'session',
+			entityId: sessionId
+		});
 
 		return { success: true, updated: true };
 	},
@@ -160,10 +186,27 @@ export const actions: Actions = {
 		const denied = authorize(locals.user, canDelete, 'Seul un admin peut supprimer une formation');
 		if (denied) return denied;
 
-		const sessionId = parseInt(params.id, 10);
-		if (isNaN(sessionId)) error(404, 'Formation introuvable');
-
-		await db.delete(schema.sessions).where(eq(schema.sessions.id, sessionId));
+		const sessionId = parseTrainingId(params.id);
+		const [registrations] = await db
+			.select({ count: sql<number>`count(*)::int` })
+			.from(schema.attendances)
+			.where(eq(schema.attendances.sessionId, sessionId));
+		if (registrations.count > 0) {
+			return fail(409, {
+				error: 'Cette formation a des inscrits. Conservez-la pour préserver leur historique.'
+			});
+		}
+		const deleted = await db
+			.delete(schema.sessions)
+			.where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.type, 'training')))
+			.returning({ id: schema.sessions.id });
+		if (deleted.length === 0) error(404, 'Formation introuvable');
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'training.deleted',
+			entityType: 'session',
+			entityId: sessionId
+		});
 		redirect(303, '/admin/trainings');
 	}
 };

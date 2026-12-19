@@ -1,10 +1,13 @@
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { eq, sql, gte, and, desc } from 'drizzle-orm';
+import { eq, sql, gte, and, desc, isNull } from 'drizzle-orm';
 import { isoDate } from '$lib/dates';
+import { canReadFinances, canRecordRepairs } from '$lib/server/roles';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
+	const financesReadable = locals.user ? canReadFinances(locals.user.role) : false;
+	const repairsWritable = locals.user ? canRecordRepairs(locals.user.role) : false;
 	const now = new Date();
 	const startOfYear = new Date(now.getFullYear(), 0, 1);
 	const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -16,16 +19,20 @@ export const load: PageServerLoad = async ({ locals }) => {
 			active: sql<number>`count(*) filter (where ${schema.members.status} = 'active')::int`,
 			draft: sql<number>`count(*) filter (where ${schema.members.status} = 'draft')::int`
 		})
-		.from(schema.members);
+		.from(schema.members)
+		.where(isNull(schema.members.deletedAt));
 
-	// Stats cotisations (année en cours)
-	const [membershipsStats] = await db
-		.select({
-			count: sql<number>`count(*)::int`,
-			total: sql<string>`coalesce(sum(${schema.memberships.amount}), 0)::text`
-		})
-		.from(schema.memberships)
-		.where(gte(schema.memberships.startDate, isoDate(startOfYear)));
+	// Stats cotisations (année en cours), absentes pour les bénévoles.
+	const membershipsStats = financesReadable
+		? await db
+				.select({
+					count: sql<number>`count(*)::int`,
+					total: sql<string>`coalesce(sum(${schema.memberships.amount}), 0)::text`
+				})
+				.from(schema.memberships)
+				.where(gte(schema.memberships.startDate, isoDate(startOfYear)))
+				.then((rows) => rows[0])
+		: null;
 
 	// Stats réparations (année en cours)
 	const [repairsStats] = await db
@@ -38,14 +45,16 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.from(schema.repairs)
 		.where(gte(schema.repairs.createdAt, startOfYear));
 
-	// Stats dons (année en cours)
-	const [donationsStats] = await db
-		.select({
-			count: sql<number>`count(*)::int`,
-			total: sql<string>`coalesce(sum(${schema.donations.amount}), 0)::text`
-		})
-		.from(schema.donations)
-		.where(gte(schema.donations.donationDate, isoDate(startOfYear)));
+	const donationsStats = financesReadable
+		? await db
+				.select({
+					count: sql<number>`count(*)::int`,
+					total: sql<string>`coalesce(sum(${schema.donations.amount}), 0)::text`
+				})
+				.from(schema.donations)
+				.where(gte(schema.donations.donationDate, isoDate(startOfYear)))
+				.then((rows) => rows[0])
+		: null;
 
 	// Dernières réparations
 	const recentRepairs = await db
@@ -72,43 +81,52 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	// Cotisations expirant bientôt (30 jours)
 	const expiringDate = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-	const expiringMemberships = await db
-		.select({
-			id: schema.members.id,
-			firstname: schema.members.firstname,
-			lastname: schema.members.lastname,
-			email: schema.members.email,
-			membershipEndsAt: schema.members.membershipEndsAt
-		})
-		.from(schema.members)
-		.where(
-			and(
-				eq(schema.members.status, 'active'),
-				gte(schema.members.membershipEndsAt, isoDate(now)),
-				sql`${schema.members.membershipEndsAt} <= ${isoDate(expiringDate)}`
-			)
-		)
-		.orderBy(schema.members.membershipEndsAt)
-		.limit(10);
+	const expiringMemberships = financesReadable
+		? await db
+				.select({
+					id: schema.members.id,
+					firstname: schema.members.firstname,
+					lastname: schema.members.lastname,
+					email: schema.members.email,
+					membershipEndsAt: schema.members.membershipEndsAt
+				})
+				.from(schema.members)
+				.where(
+					and(
+						eq(schema.members.status, 'active'),
+						isNull(schema.members.deletedAt),
+						gte(schema.members.membershipEndsAt, isoDate(now)),
+						sql`${schema.members.membershipEndsAt} <= ${isoDate(expiringDate)}`
+					)
+				)
+				.orderBy(schema.members.membershipEndsAt)
+				.limit(10)
+		: [];
 
 	return {
 		user: locals.user,
+		financesReadable,
+		repairsWritable,
 		stats: {
 			members: membersStats,
-			memberships: {
-				count: membershipsStats.count,
-				total: parseFloat(membershipsStats.total)
-			},
+			memberships: membershipsStats
+				? {
+						count: membershipsStats.count,
+						total: parseFloat(membershipsStats.total)
+					}
+				: null,
 			repairs: {
 				count: repairsStats.count,
 				repaired: repairsStats.repaired,
 				totalWeight: parseFloat(repairsStats.totalWeight),
 				totalCo2: parseFloat(repairsStats.totalCo2)
 			},
-			donations: {
-				count: donationsStats.count,
-				total: parseFloat(donationsStats.total)
-			}
+			donations: donationsStats
+				? {
+						count: donationsStats.count,
+						total: parseFloat(donationsStats.total)
+					}
+				: null
 		},
 		recentRepairs,
 		upcomingSessions,

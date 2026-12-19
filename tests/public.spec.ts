@@ -1,13 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { countMembersByEmail, cleanupE2eData } from './e2e-helpers';
+import { countMembersByEmail, pollEmail } from './e2e-helpers';
 
 /**
- * Parcours publics : landing, inscription à une séance (écriture réelle
- * nettoyée au teardown) et identification sur le formulaire d'accueil.
+ * Parcours publics : landing et inscription à une séance (écriture réelle
+ * nettoyée par le teardown global).
  */
-test.afterAll(async () => {
-	await cleanupE2eData();
-});
 
 test('la landing publique se charge', async ({ page }) => {
 	await page.goto('/');
@@ -35,22 +32,14 @@ test('inscription : un nouvel arrivant est enregistré et reçoit une confirmati
 	await page.fill('input[name="email"]', email);
 	await page.selectOption('select[name="sessionId"]', firstSessionValue!);
 	await page.fill('input[name="objectDescription"]', 'Grille-pain e2e');
+	await page.check('input[name="consentEmail"]');
 	await page.click('button[type="submit"]');
 
 	// Confirmation affichée
 	await expect(page.getByText(/Merci E2E/)).toBeVisible();
 
-	// Écriture réelle en base (membre créé)
+	// Écriture réelle en base et email réellement reçu dans Mailpit
 	expect(await countMembersByEmail(email)).toBe(1);
-});
-
-test('accueil : un email inconnu propose la création de fiche', async ({ page }) => {
-	await page.goto('/accueil');
-
-	await page.fill('input[name="email"]', `e2e-inconnu-${Date.now()}@e2e.test`);
-	await page.fill('input[name="lastname"]', 'Inconnu');
-	await page.click('button[type="submit"]');
-
-	// Étape « nouveaux membres » : le champ prénom apparaît
-	await expect(page.locator('input[name="firstname"]')).toBeVisible();
+	const confirmation = await pollEmail(email, 'Confirmation');
+	expect(confirmation.Text).toContain('inscription');
 });

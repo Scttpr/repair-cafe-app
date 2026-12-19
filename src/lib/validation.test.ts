@@ -4,10 +4,12 @@ import {
 	membershipSchema,
 	sessionSchema,
 	quickRepairSchema,
+	repairDetailsSchema,
 	donationSchema,
 	inscriptionSchema,
-	accueilLookupSchema,
 	accueilSchema,
+	arrivalValidationSchema,
+	arrivalRejectSchema,
 	sessionTableSchema,
 	tableAssignmentSchema,
 	tableRoleSchema,
@@ -111,6 +113,11 @@ describe('membershipSchema', () => {
 	it('rejette une date de début manquante', () => {
 		expect(membershipSchema.safeParse({ ...valid, startDate: '' }).success).toBe(false);
 	});
+
+	it('rejette une période incohérente ou une date inexistante', () => {
+		expect(membershipSchema.safeParse({ ...valid, endDate: '2025-12-31' }).success).toBe(false);
+		expect(membershipSchema.safeParse({ ...valid, startDate: '2026-02-30' }).success).toBe(false);
+	});
 });
 
 describe('sessionSchema', () => {
@@ -147,6 +154,14 @@ describe('sessionSchema', () => {
 				.success
 		).toBe(false);
 	});
+
+	it('rejette des horaires invalides ou inversés', () => {
+		expect(
+			sessionSchema.safeParse({ date: '2026-12-20', startTime: '18:00', endTime: '14:00' })
+				.success
+		).toBe(false);
+		expect(sessionSchema.safeParse({ date: '2026-12-20', startTime: '25:00' }).success).toBe(false);
+	});
 });
 
 describe('quickRepairSchema', () => {
@@ -171,6 +186,22 @@ describe('quickRepairSchema', () => {
 				quickRepairSchema.safeParse({ objectDescription: 'Vélo', result }).success
 			).toBe(true);
 		}
+	});
+});
+
+describe('repairDetailsSchema', () => {
+	it('exige une séance lorsqu’une table est choisie', () => {
+		expect(
+			repairDetailsSchema.safeParse({ objectDescription: 'Vélo', tableId: '2' }).success
+		).toBe(false);
+		expect(
+			repairDetailsSchema.safeParse({
+				objectDescription: 'Vélo',
+				sessionId: '1',
+				tableId: '2',
+				co2SavedKg: '0'
+			}).success
+		).toBe(true);
 	});
 });
 
@@ -225,43 +256,26 @@ describe('inscriptionSchema', () => {
 	});
 });
 
-describe('accueilLookupSchema', () => {
-	it('accepte un email et un nom valides', () => {
-		const parsed = accueilLookupSchema.safeParse({
-			email: 'jean@example.fr',
-			lastname: 'Dupont'
-		});
-		expect(parsed.success).toBe(true);
-	});
-
-	it('rejette un email invalide', () => {
-		expect(
-			accueilLookupSchema.safeParse({ email: 'nope', lastname: 'Dupont' }).success
-		).toBe(false);
-	});
-
-	it('rejette un nom vide', () => {
-		expect(
-			accueilLookupSchema.safeParse({ email: 'jean@example.fr', lastname: '' }).success
-		).toBe(false);
-	});
-});
-
 describe('accueilSchema', () => {
 	const valid = {
-		email: 'jean@example.fr',
+		clientRequestId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+		firstname: 'Jean',
 		lastname: 'Dupont',
+		email: 'jean@example.fr',
 		objectDescription: 'Grille-pain qui ne chauffe plus'
 	};
 
-	it('accepte une soumission minimale (membre existant à jour)', () => {
-		expect(accueilSchema.safeParse(valid).success).toBe(true);
+	it('accepte un dépôt public minimal', () => {
+		const parsed = accueilSchema.safeParse(valid);
+		expect(parsed.success).toBe(true);
+		if (parsed.success) {
+			expect(parsed.data.consentEmail).toBe(false); // défaut
+		}
 	});
 
-	it('accepte une soumission complète (nouveau membre + cotisation + don)', () => {
+	it('accepte un dépôt complet (cotisation + don déclarés)', () => {
 		const parsed = accueilSchema.safeParse({
 			...valid,
-			firstname: 'Jean',
 			address: '1 rue de la Paix',
 			zip: '69000',
 			town: 'Lyon',
@@ -269,13 +283,31 @@ describe('accueilSchema', () => {
 			cotisationAmount: '10',
 			cotisationPaymentMethod: 'especes',
 			donAmount: '5',
-			donPaymentMethod: 'carte'
+			donPaymentMethod: 'carte',
+			donAddress: '1 rue de la Paix',
+			donZip: '69000',
+			donTown: 'Lyon'
 		});
 		expect(parsed.success).toBe(true);
 		if (parsed.success) {
 			expect(parsed.data.cotisationAmount).toBe(10);
 			expect(parsed.data.donAmount).toBe(5);
 		}
+	});
+
+	it('rejette un clientRequestId qui n’est pas un UUID', () => {
+		expect(accueilSchema.safeParse({ ...valid, clientRequestId: 'pas-un-uuid' }).success).toBe(
+			false
+		);
+	});
+
+	it('rejette un clientRequestId manquant', () => {
+		const { clientRequestId: _omitted, ...sansId } = valid;
+		expect(accueilSchema.safeParse(sansId).success).toBe(false);
+	});
+
+	it('rejette un prénom manquant', () => {
+		expect(accueilSchema.safeParse({ ...valid, firstname: '' }).success).toBe(false);
 	});
 
 	it("rejette une description d'objet manquante", () => {
@@ -288,6 +320,122 @@ describe('accueilSchema', () => {
 
 	it('rejette un email invalide', () => {
 		expect(accueilSchema.safeParse({ ...valid, email: 'xxx' }).success).toBe(false);
+	});
+});
+
+describe('arrivalValidationSchema', () => {
+	const valid = {
+		sessionId: '3',
+		tableId: '7',
+		firstname: 'Jean',
+		lastname: 'Dupont',
+		email: 'jean@example.fr',
+		cotisationStartDate: '2026-12-20',
+		cotisationEndDate: '2027-12-20',
+		objectDescription: 'Grille-pain qui ne chauffe plus'
+	};
+
+	it('accepte une validation minimale et convertit les identifiants', () => {
+		const parsed = arrivalValidationSchema.safeParse(valid);
+		expect(parsed.success).toBe(true);
+		if (parsed.success) {
+			expect(parsed.data.sessionId).toBe(3);
+			expect(parsed.data.tableId).toBe(7);
+			expect(parsed.data.consentEmail).toBe(false); // défaut
+		}
+	});
+
+	it('accepte une validation complète (cotisation + don)', () => {
+		const parsed = arrivalValidationSchema.safeParse({
+			...valid,
+			cotisationAmount: '10',
+			cotisationPaymentMethod: 'especes',
+			cotisationPaymentDate: '2026-12-20',
+			donAmount: '50',
+			donPaymentMethod: 'carte',
+			donAddress: '1 rue de la Paix',
+			donZip: '69000',
+			donTown: 'Lyon'
+		});
+		expect(parsed.success).toBe(true);
+		if (parsed.success) {
+			expect(parsed.data.cotisationAmount).toBe(10);
+			expect(parsed.data.donAmount).toBe(50);
+		}
+	});
+
+	it('rejette une fin de cotisation antérieure au début', () => {
+		const parsed = arrivalValidationSchema.safeParse({
+			...valid,
+			cotisationStartDate: '2027-12-20',
+			cotisationEndDate: '2026-12-20'
+		});
+		expect(parsed.success).toBe(false);
+		if (!parsed.success) {
+			expect(firstError(parsed)).toBe('La fin de cotisation doit être postérieure à son début');
+			expect(parsed.error.issues[0]?.path).toEqual(['cotisationEndDate']);
+		}
+	});
+
+	it('rejette une fin de cotisation égale au début', () => {
+		expect(
+			arrivalValidationSchema.safeParse({
+				...valid,
+				cotisationStartDate: '2026-12-20',
+				cotisationEndDate: '2026-12-20'
+			}).success
+		).toBe(false);
+	});
+
+	it('rejette une date de cotisation qui n’est pas au format ISO', () => {
+		expect(
+			arrivalValidationSchema.safeParse({ ...valid, cotisationStartDate: '20/12/2026' }).success
+		).toBe(false);
+		expect(
+			arrivalValidationSchema.safeParse({ ...valid, cotisationEndDate: '2026-12-20T10:00' })
+				.success
+		).toBe(false);
+	});
+
+	it('rejette une table manquante', () => {
+		expect(arrivalValidationSchema.safeParse({ ...valid, tableId: '' }).success).toBe(false);
+	});
+
+	it('rejette une séance invalide', () => {
+		expect(arrivalValidationSchema.safeParse({ ...valid, sessionId: '-2' }).success).toBe(false);
+	});
+
+	it('rejette un montant de don négatif', () => {
+		expect(arrivalValidationSchema.safeParse({ ...valid, donAmount: '-5' }).success).toBe(false);
+	});
+
+	it('rejette un email invalide', () => {
+		expect(arrivalValidationSchema.safeParse({ ...valid, email: 'xxx' }).success).toBe(false);
+	});
+
+	it("rejette une description d'objet vide", () => {
+		expect(arrivalValidationSchema.safeParse({ ...valid, objectDescription: '' }).success).toBe(
+			false
+		);
+	});
+});
+
+describe('arrivalRejectSchema', () => {
+	it('accepte un motif valide', () => {
+		const parsed = arrivalRejectSchema.safeParse({ reason: 'Demande en double' });
+		expect(parsed.success).toBe(true);
+	});
+
+	it('rejette un motif trop court', () => {
+		expect(arrivalRejectSchema.safeParse({ reason: 'ab' }).success).toBe(false);
+	});
+
+	it('rejette un motif manquant', () => {
+		expect(arrivalRejectSchema.safeParse({}).success).toBe(false);
+	});
+
+	it('rejette un motif trop long', () => {
+		expect(arrivalRejectSchema.safeParse({ reason: 'x'.repeat(501) }).success).toBe(false);
 	});
 });
 
