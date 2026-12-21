@@ -9,7 +9,8 @@ import {
 	canModerateSessions,
 	canDelete,
 	isRole,
-	ROLES
+	ROLES,
+	appRoleForMember
 } from './roles';
 
 describe('roles', () => {
@@ -99,6 +100,22 @@ describe('roles', () => {
 			expect(isRole('superadmin')).toBe(false);
 			expect(isRole('')).toBe(false);
 			expect(isRole('ADMIN')).toBe(false);
+		});
+	});
+
+	describe('appRoleForMember — accès application dérivé du rôle associatif', () => {
+		it('bureau donne un compte administrateur', () => {
+			expect(appRoleForMember('board')).toBe('admin');
+		});
+
+		it('les autres rôles associatifs n’ont pas d’accès', () => {
+			expect(appRoleForMember('member')).toBeNull();
+			expect(appRoleForMember('volunteer')).toBeNull();
+		});
+
+		it('rejette les valeurs inconnues', () => {
+			expect(appRoleForMember('admin')).toBeNull();
+			expect(appRoleForMember('')).toBeNull();
 		});
 	});
 });

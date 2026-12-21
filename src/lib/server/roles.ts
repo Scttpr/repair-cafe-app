@@ -56,3 +56,12 @@ export function canModerateSessions(userRole: Role): boolean {
 export function canDelete(userRole: Role): boolean {
 	return hasRole(userRole, 'admin');
 }
+
+/**
+ * Règle d'accès à l'application, dérivé du rôle associatif de la fiche membre :
+ * seul un membre du bureau (board) obtient un compte, avec le rôle admin.
+ * Tout autre rôle associatif n'a pas d'accès à l'application.
+ */
+export function appRoleForMember(memberRole: string): 'admin' | null {
+	return memberRole === 'board' ? 'admin' : null;
+}

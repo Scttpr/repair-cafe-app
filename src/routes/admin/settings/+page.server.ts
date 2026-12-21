@@ -1,9 +1,9 @@
 import { fail } from '@sveltejs/kit';
-import { eq, asc } from 'drizzle-orm';
+import { eq, asc, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { assertAuthorized, authorize } from '$lib/server/guards';
-import { canManageSettings } from '$lib/server/roles';
+import { appRoleForMember, canManageSettings } from '$lib/server/roles';
 import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -30,6 +30,30 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const settingsRows = await db.select().from(schema.settings).orderBy(asc(schema.settings.key));
 	const usersList = await db.select().from(schema.users).orderBy(asc(schema.users.name));
 
+	// Fiches membres non supprimées : lien compte ↔ membre et candidats à un compte.
+	const membersList = await db
+		.select({
+			id: schema.members.id,
+			firstname: schema.members.firstname,
+			lastname: schema.members.lastname,
+			email: schema.members.email,
+			role: schema.members.role,
+			status: schema.members.status
+		})
+		.from(schema.members)
+		.where(isNull(schema.members.deletedAt))
+		.orderBy(asc(schema.members.lastname));
+
+	const membersById = new Map(membersList.map((m) => [m.id, m]));
+	const linkedMemberIds = new Set(
+		usersList.map((u) => u.memberId).filter((id): id is number => id !== null)
+	);
+
+	// Règle d'accès : seuls les membres du bureau actifs sans compte peuvent en recevoir un.
+	const eligibleMembers = membersList.filter(
+		(m) => m.role === 'board' && m.status === 'active' && !linkedMemberIds.has(m.id)
+	);
+
 	// Regrouper les settings par catégorie
 	const settings = {
 		association: settingsRows.filter((s) => s.key.startsWith('assoc_')),
@@ -40,7 +64,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 		)
 	};
 
-	return { settings, users: usersList };
+	return {
+		settings,
+		users: usersList.map((u) => ({
+			...u,
+			member: u.memberId ? (membersById.get(u.memberId) ?? null) : null
+		})),
+		eligibleMembers
+	};
 };
 
 export const actions: Actions = {
@@ -106,29 +137,72 @@ export const actions: Actions = {
 		if (denied) return denied;
 
 		const formData = await request.formData();
-		const email = formData.get('email')?.toString().trim().toLowerCase() || '';
-		const name = formData.get('name')?.toString().trim() || '';
-		const role = formData.get('role')?.toString() || 'viewer';
+		const memberId = parseInt(formData.get('memberId')?.toString() || '', 10);
+		const emailInput = formData.get('email')?.toString().trim().toLowerCase() || '';
+		const nameInput = formData.get('name')?.toString().trim() || '';
 
-		if (!email || !name) {
-			return fail(400, { error: 'Email et nom requis' });
+		if (isNaN(memberId)) {
+			return fail(400, { error: 'Sélectionnez une fiche membre' });
 		}
 
-		if (!['admin', 'treasurer', 'volunteer', 'viewer'].includes(role)) {
-			return fail(400, { error: 'Rôle invalide' });
+		const [member] = await db
+			.select()
+			.from(schema.members)
+			.where(eq(schema.members.id, memberId))
+			.limit(1);
+
+		if (!member || member.deletedAt) {
+			return fail(400, { error: 'Fiche membre introuvable' });
 		}
 
-		try {
-			await db.insert(schema.users).values({
-				email,
-				name,
-				role: role as 'admin' | 'treasurer' | 'volunteer' | 'viewer',
-				active: true
+		// Règle d'accès : seul un membre du bureau actif obtient un compte, administrateur.
+		const role = appRoleForMember(member.role);
+		if (!role || member.status !== 'active') {
+			return fail(403, {
+				error: 'Seuls les membres du bureau actifs peuvent avoir un compte administrateur'
 			});
-			return { success: true, userAdded: true };
-		} catch {
+		}
+
+		const [existingAccount] = await db
+			.select({ id: schema.users.id })
+			.from(schema.users)
+			.where(eq(schema.users.memberId, memberId))
+			.limit(1);
+
+		if (existingAccount) {
+			return fail(400, { error: 'Ce membre a déjà un compte utilisateur' });
+		}
+
+		// Email et nom repris de la fiche membre si les champs sont laissés vides.
+		const email = emailInput || member.email || '';
+		const name = nameInput || `${member.firstname} ${member.lastname}`.trim();
+
+		if (!email) {
+			return fail(400, { error: 'Email requis : la fiche membre n’en renseigne pas' });
+		}
+		if (!name) {
+			return fail(400, { error: 'Nom requis' });
+		}
+
+		const inserted = await db
+			.insert(schema.users)
+			.values({ email, name, role, memberId, active: true })
+			.returning({ id: schema.users.id })
+			.catch(() => null);
+
+		if (!inserted || !inserted[0]) {
 			return fail(400, { error: 'Un utilisateur avec cet email existe déjà' });
 		}
+
+		await recordAuditLog({
+			actorUserId: locals.user!.id,
+			action: 'user.created',
+			entityType: 'user',
+			entityId: inserted[0].id,
+			metadata: { memberId, role }
+		});
+
+		return { success: true, userAdded: true };
 	},
 
 	toggleUser: async ({ request, locals }) => {

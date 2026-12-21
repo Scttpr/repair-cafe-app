@@ -25,7 +25,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			lastname: schema.members.lastname
 		})
 		.from(schema.members)
-		.where(sql`${schema.members.status} = 'active' AND ${schema.members.role} IN ('volunteer', 'board', 'admin') AND ${schema.members.deletedAt} IS NULL`)
+		.where(sql`${schema.members.status} = 'active' AND ${schema.members.role} IN ('volunteer', 'board') AND ${schema.members.deletedAt} IS NULL`)
 		.orderBy(schema.members.lastname);
 
 	const defaultLocation = await getSetting('default_session_location', '');

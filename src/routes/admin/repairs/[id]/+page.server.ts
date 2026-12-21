@@ -52,7 +52,7 @@ export const load: PageServerLoad = async ({ params }) => {
 
 	if (!repair) error(404, 'Réparation introuvable');
 
-	// Réparateurs potentiels : membres actifs avec rôle bénévole, bureau ou admin
+	// Réparateurs potentiels : membres actifs avec rôle bénévole ou bureau
 	const repairers = await db
 		.select({
 			id: schema.members.id,
@@ -65,9 +65,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		.orderBy(asc(schema.members.lastname));
 
 	// Filtrer côté serveur sur les rôles habilités à réparer
-	const availableRepairers = repairers.filter((m) =>
-		['volunteer', 'board', 'admin'].includes(m.role)
-	);
+	const availableRepairers = repairers.filter((m) => ['volunteer', 'board'].includes(m.role));
 
 	const sessions = await db
 		.select()

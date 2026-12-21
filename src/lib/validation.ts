@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 const civilitySchema = z.enum(['mr', 'mme', 'mlle']);
 const memberStatusSchema = z.enum(['active', 'draft', 'resigned']);
-const memberRoleSchema = z.enum(['member', 'volunteer', 'board', 'admin']);
+const memberRoleSchema = z.enum(['member', 'volunteer', 'board']);
 
 const isoDateSchema = z
 	.string()

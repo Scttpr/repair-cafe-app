@@ -49,7 +49,7 @@ describe('constantes métier', () => {
 
 	it('MEMBER_ROLE_LABELS couvre tous les rôles membre attendus', () => {
 		expect(Object.keys(MEMBER_ROLE_LABELS)).toEqual(
-			expect.arrayContaining(['member', 'volunteer', 'board', 'admin'])
+			expect.arrayContaining(['member', 'volunteer', 'board'])
 		);
 	});
 

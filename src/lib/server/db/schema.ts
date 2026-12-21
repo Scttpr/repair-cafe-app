@@ -19,7 +19,7 @@ import {
 
 export const memberStatusEnum = pgEnum('member_status', ['active', 'draft', 'resigned']);
 export const civilityEnum = pgEnum('civility', ['mr', 'mme', 'mlle']);
-export const memberRoleEnum = pgEnum('member_role', ['member', 'volunteer', 'board', 'admin']);
+export const memberRoleEnum = pgEnum('member_role', ['member', 'volunteer', 'board']);
 export const repairResultEnum = pgEnum('repair_result', [
 	'repaired',
 	'unrepairable',
@@ -320,7 +320,10 @@ export const users = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 		updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 	},
-	(table) => [uniqueIndex('users_email_idx').on(table.email)]
+	(table) => [
+		uniqueIndex('users_email_idx').on(table.email),
+		uniqueIndex('users_member_idx').on(table.memberId)
+	]
 );
 
 // ---------------------------------------------------------------------------

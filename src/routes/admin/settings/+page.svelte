@@ -125,6 +125,12 @@
 								<div class="min-w-0">
 									<p class="font-medium text-primary">{user.name}</p>
 									<p class="text-xs text-primary/40">{user.email}</p>
+									{#if user.member}
+										<p class="text-xs text-primary/40">
+											Fiche : {user.member.firstname}
+											{user.member.lastname}
+										</p>
+									{/if}
 								</div>
 								<div class="flex items-center gap-3 shrink-0">
 									<span class="badge {user.role === 'admin' ? 'bg-primary-50 text-primary' : user.role === 'treasurer' ? 'bg-green-50 text-green-700' : 'bg-lavender text-primary/70'}">
@@ -163,30 +169,58 @@
 						class="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end"
 					>
 						<div>
+							<label for="new-member" class="label">Membre du bureau</label>
+							<select id="new-member" name="memberId" required class="input">
+								<option value="" disabled selected>Choisir une fiche…</option>
+								{#each data.eligibleMembers as m (m.id)}
+									<option value={m.id}>{m.firstname} {m.lastname}</option>
+								{/each}
+							</select>
+						</div>
+						<div>
 							<label for="new-name" class="label">Nom</label>
-							<input type="text" id="new-name" name="name" required class="input" placeholder="Prénom Nom" />
+							<input
+								type="text"
+								id="new-name"
+								name="name"
+								class="input"
+								placeholder="Auto : nom de la fiche"
+							/>
 						</div>
 						<div>
 							<label for="new-email" class="label">Email</label>
-							<input type="email" id="new-email" name="email" required class="input" placeholder="email@exemple.fr" />
+							<input
+								type="email"
+								id="new-email"
+								name="email"
+								class="input"
+								placeholder="Auto : email de la fiche"
+							/>
 						</div>
-						<div>
-							<label for="new-role" class="label">Rôle</label>
-							<select id="new-role" name="role" class="input">
-								<option value="viewer">Lecteur</option>
-								<option value="volunteer">Bénévole</option>
-								<option value="treasurer">Trésorier</option>
-								<option value="admin">Administrateur</option>
-							</select>
-						</div>
-						<button type="submit" class="btn-primary" disabled={loading}>Ajouter</button>
+						<button
+							type="submit"
+							class="btn-primary"
+							disabled={loading || data.eligibleMembers.length === 0}>Ajouter</button
+						>
 					</form>
 
+					{#if data.eligibleMembers.length === 0}
+						<p class="mt-4 text-xs text-primary/60">
+							Aucun membre du bureau actif sans compte : passez d'abord une fiche au rôle «
+							Bureau » depuis sa page membre.
+						</p>
+					{/if}
+
 					<div class="mt-4 text-xs text-primary/60 space-y-1">
-						<p><strong>Lecteur</strong> : consultation uniquement.</p>
-						<p><strong>Bénévole</strong> : saisie des réparations et participations lors des séances.</p>
-						<p><strong>Trésorier</strong> : gestion des membres, cotisations et dons.</p>
-						<p><strong>Administrateur</strong> : accès complet, y compris les paramètres.</p>
+						<p>
+							Seuls les membres du bureau actifs peuvent avoir un compte : le rôle
+							<strong>Administrateur</strong> est attribué automatiquement.
+						</p>
+						<p>
+							Email et nom sont repris de la fiche membre si les champs sont laissés vides.
+							Un seul compte par membre.
+						</p>
+						<p>Pour retirer l'accès, désactivez le compte dans la liste ci-dessus.</p>
 					</div>
 				</section>
 			</div>

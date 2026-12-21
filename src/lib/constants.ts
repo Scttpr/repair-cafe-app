@@ -45,8 +45,7 @@ export const PAYMENT_METHODS = [
 export const MEMBER_ROLE_LABELS: Record<string, string> = {
 	member: 'Membre',
 	volunteer: 'Bénévole',
-	board: 'Bureau',
-	admin: 'Admin'
+	board: 'Bureau'
 };
 
 /** Rôles des utilisateurs de l'application (user_role). */

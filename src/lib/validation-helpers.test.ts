@@ -229,9 +229,13 @@ describe('memberSchema — edge cases supplémentaires', () => {
 	});
 
 	it('accepte tous les rôles membre métier', () => {
-		for (const role of ['member', 'volunteer', 'board', 'admin']) {
+		for (const role of ['member', 'volunteer', 'board']) {
 			expect(memberSchema.safeParse({ ...valid, role }).success).toBe(true);
 		}
+	});
+
+	it("rejette l'ancien rôle membre 'admin'", () => {
+		expect(memberSchema.safeParse({ ...valid, role: 'admin' }).success).toBe(false);
 	});
 });
 
