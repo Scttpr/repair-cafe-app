@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { db, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { normName } from '$lib/text';
+import { normName, levenshtein } from '$lib/text';
 import { todayStr } from '$lib/dates';
 
 export type Member = typeof schema.members.$inferSelect;
@@ -81,4 +81,93 @@ export async function buildLookup(
 		zip: member.zip,
 		town: member.town
 	};
+}
+
+export interface PossibleDuplicate {
+	id: number;
+	firstname: string;
+	lastname: string;
+	email: string | null;
+	deletedAt: Date | null;
+	reason: string;
+}
+
+/**
+ * Repère les fiches membres proches d'une identité déclarée, pour alerter
+ * l'accueil avant de créer un doublon (email saisi avec une coquille,
+ * réinscription avec un autre email). Règles :
+ * - même identifiant email (partie avant @) avec un autre domaine ;
+ * - email à distance d'édition ≤ 2 (coquille probable) ;
+ * - même nom complet (prénom + nom normalisés) avec un autre email.
+ *
+ * La correspondance exacte d'email est gérée par findMemberByEmail en amont :
+ * une fiche à l'email identique est exclue ici (même personne, pas un doublon).
+ * Le seul nom de famille ne déclenche rien (trop de homonymes).
+ * Recherche exhaustive sur les fiches : adaptée à la taille d'une association,
+ * à revoir si la base grandit fortement.
+ */
+export async function findPossibleDuplicates(
+	email: string,
+	firstname: string,
+	lastname: string,
+	database: DbOrTx = db
+): Promise<PossibleDuplicate[]> {
+	const normalizedEmail = email.trim().toLowerCase();
+	const atIndex = normalizedEmail.indexOf('@');
+	const localPart = atIndex >= 0 ? normalizedEmail.slice(0, atIndex) : normalizedEmail;
+	const domain = atIndex >= 0 ? normalizedEmail.slice(atIndex + 1) : '';
+	const fullName = `${normName(firstname)} ${normName(lastname)}`.trim();
+
+	const rows = await database
+		.select({
+			id: schema.members.id,
+			firstname: schema.members.firstname,
+			lastname: schema.members.lastname,
+			email: schema.members.email,
+			deletedAt: schema.members.deletedAt
+		})
+		.from(schema.members);
+
+	const scored: { duplicate: PossibleDuplicate; score: number }[] = [];
+	for (const row of rows) {
+		const rowEmail = (row.email ?? '').trim().toLowerCase();
+		if (rowEmail === normalizedEmail) continue;
+
+		const reasons: string[] = [];
+		let score = 0;
+		if (rowEmail) {
+			const rowAt = rowEmail.indexOf('@');
+			const rowLocal = rowAt >= 0 ? rowEmail.slice(0, rowAt) : rowEmail;
+			const rowDomain = rowAt >= 0 ? rowEmail.slice(rowAt + 1) : '';
+			if (localPart && rowLocal === localPart && rowDomain !== domain) {
+				reasons.push('même identifiant email, domaine différent');
+				score = Math.max(score, 3);
+			} else if (levenshtein(rowEmail, normalizedEmail) <= 2) {
+				reasons.push('email proche (coquille probable)');
+				score = Math.max(score, 2);
+			}
+		}
+		const rowFullName = `${normName(row.firstname)} ${normName(row.lastname)}`.trim();
+		if (fullName && rowFullName === fullName) {
+			reasons.push('même nom complet');
+			score = Math.max(score, 1);
+		}
+		if (reasons.length === 0) continue;
+		scored.push({
+			duplicate: {
+				id: row.id,
+				firstname: row.firstname,
+				lastname: row.lastname,
+				email: row.email,
+				deletedAt: row.deletedAt,
+				reason: reasons.join(' · ')
+			},
+			score
+		});
+	}
+
+	return scored
+		.sort((a, b) => b.score - a.score || a.duplicate.id - b.duplicate.id)
+		.slice(0, 3)
+		.map((s) => s.duplicate);
 }

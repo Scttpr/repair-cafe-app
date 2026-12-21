@@ -7,6 +7,43 @@ et le projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Ajouté
+
+- Parcours public d'accueil `/accueil` en étapes : saisie de l'email puis,
+  selon le branchement serveur (nouveau visiteur / cotisation échue / à jour),
+  inscription et/ou déclaration de cotisation avant l'étape objet et le QR code
+- Recherche d'email rate-limitée (30/10 min par IP) ne révélant que le
+  branchement du parcours, sans identité ni dates
+- Étape cotisation : montant **pré-rempli** depuis `default_membership_amount`
+  (modifiable, vide si non configuré) et **don en complément optionnel** ;
+  les déclarations financières sont réinitialisées pour un membre à jour qui
+  saute l'étape
+- Alerte **anti-doublon** à la validation d'accueil : sans correspondance
+  exacte d'email, les fiches proches sont listées avec lien (même identifiant
+  email avec un autre domaine, email à distance d'édition ≤ 2, même nom
+  complet) — alerte non bloquante, le staff décide
+- `levenshtein()` dans `src/lib/text.ts` (distance d'édition, testée)
+
+### Modifié
+
+- `createArrivalRequest` résout l'identité côté serveur : pour un email connu,
+  prénom, nom, coordonnées et consentement sont recopiés depuis la fiche membre
+  (anti-usurpation) ; pour un email inconnu, prénom et nom sont exigés (400)
+- Un moyen de paiement n'est stocké que si un montant est déclaré
+
+### Supprimé
+
+- Page publique `/inscription` (pré-inscription à une séance avec écriture
+  immédiate) : route, liens (landing, fiche formation) et test e2e associés.
+  Le service `registerForSession`, le schéma `inscriptionSchema` et leurs tests
+  unitaires sont conservés pour une éventuelle réintroduction
+
+### Sécurité
+
+- Tests e2e : attente de la fin de l'hydratation Svelte (`gotoHydrated`,
+  `networkidle`) après chaque navigation — en dev, le bootstrap client par
+  import dynamique peut sinon écraser un fill joué trop tôt
+
 ## [1.0.0] — 2026-12-19
 
 Première version publique open source.

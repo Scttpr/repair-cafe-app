@@ -23,6 +23,7 @@ vi.mock('$lib/server/db', async () => {
 import {
 	createArrivalRequest,
 	getArrivalRequestByToken,
+	lookupArrivalEmail,
 	presentArrivalRequest,
 	validateArrivalRequest,
 	rejectArrivalRequest,
@@ -280,6 +281,148 @@ describe('createArrivalRequest — retry idempotent (clientRequestId)', () => {
 			expect(second.token).not.toBe(first.token);
 		}
 		expect(await countTable(schema.arrivalRequests)).toBe(2);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// lookupArrivalEmail — étape 1 du parcours public (branchement du scénario)
+// ---------------------------------------------------------------------------
+
+describe('lookupArrivalEmail', () => {
+	it("retourne 'new' pour un email inconnu", async () => {
+		expect(await lookupArrivalEmail('inconnu@example.fr')).toEqual({ status: 'new' });
+	});
+
+	it('retourne known + cotisationAjour pour un membre à jour (fiche)', async () => {
+		await createMember({ email: 'jean@example.fr', membershipEndsAt: '2099-12-31' });
+		expect(await lookupArrivalEmail('jean@example.fr')).toEqual({
+			status: 'known',
+			cotisationAjour: true
+		});
+	});
+
+	it('retourne known + cotisationAjour via une cotisation en base, email insensible à la casse', async () => {
+		const member = await createMember({ email: 'jean@example.fr' });
+		await testDb.insert(schema.memberships).values({
+			memberId: member.id,
+			amount: '10.00',
+			startDate: todayStr(),
+			endDate: '2099-12-31'
+		});
+		expect(await lookupArrivalEmail('Jean@Example.FR')).toEqual({
+			status: 'known',
+			cotisationAjour: true
+		});
+	});
+
+	it('retourne known + cotisation échue pour un membre expiré', async () => {
+		await createMember({ email: 'jean@example.fr', membershipEndsAt: '2000-01-01' });
+		expect(await lookupArrivalEmail('jean@example.fr')).toEqual({
+			status: 'known',
+			cotisationAjour: false
+		});
+	});
+
+	it('retourne known + cotisation échue pour un membre sans aucune cotisation', async () => {
+		await createMember({ email: 'jean@example.fr' });
+		expect(await lookupArrivalEmail('jean@example.fr')).toEqual({
+			status: 'known',
+			cotisationAjour: false
+		});
+	});
+});
+
+// ---------------------------------------------------------------------------
+// createArrivalRequest — résolution de l'identité (anti-usurpation)
+// ---------------------------------------------------------------------------
+
+describe('createArrivalRequest — identité résolue par le serveur', () => {
+	it("recopie l'identité depuis la fiche membre et ignore l'identité déclarée", async () => {
+		await createMember({
+			email: 'jean@example.fr',
+			firstname: 'Jean',
+			lastname: 'DUPONT',
+			phoneMobile: '0612345678',
+			consentEmail: true
+		});
+
+		const result = await createArrivalRequest(
+			validAccueilInput({
+				email: 'jean@example.fr',
+				firstname: 'Pirate',
+				lastname: 'FAUX',
+				consentEmail: false
+			})
+		);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const row = await getRequestRow(result.requestId);
+		expect(row.firstname).toBe('Jean');
+		expect(row.lastname).toBe('DUPONT');
+		expect(row.phoneMobile).toBe('0612345678');
+		expect(row.consentEmail).toBe(true);
+		// Seule la fiche membre préexistante : aucune nouvelle écriture métier.
+		expect(await countBusinessWrites()).toEqual({
+			members: 1,
+			memberships: 0,
+			donations: 0,
+			repairs: 0,
+			attendances: 0
+		});
+	});
+
+	it("accepte un dépôt sans identité pour un email connu (étapes sautées)", async () => {
+		await createMember({ email: 'jean@example.fr', firstname: 'Jean', lastname: 'DUPONT' });
+
+		const input = validAccueilInput({ email: 'jean@example.fr' });
+		delete input.firstname;
+		delete input.lastname;
+		const result = await createArrivalRequest(input);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const row = await getRequestRow(result.requestId);
+		expect(row.firstname).toBe('Jean');
+		expect(row.lastname).toBe('DUPONT');
+	});
+
+	it("refuse un email inconnu sans prénom (400) sans écriture", async () => {
+		const input = validAccueilInput();
+		delete input.firstname;
+		const result = await createArrivalRequest(input);
+
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.status).toBe(400);
+			expect(result.error).toContain('Prénom et nom');
+		}
+		expect(await countTable(schema.arrivalRequests)).toBe(0);
+		expectNoBusinessWrites(await countBusinessWrites());
+	});
+
+	it("refuse un email inconnu sans nom (400) sans écriture", async () => {
+		const input = validAccueilInput();
+		delete input.lastname;
+		const result = await createArrivalRequest(input);
+
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.status).toBe(400);
+		expect(await countTable(schema.arrivalRequests)).toBe(0);
+	});
+
+	it('ne stocke pas de moyen de paiement sans montant déclaré', async () => {
+		const result = await createArrivalRequest(
+			validAccueilInput({ cotisationPaymentMethod: 'especes', donPaymentMethod: 'carte' })
+		);
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const row = await getRequestRow(result.requestId);
+		expect(row.cotisationAmount).toBeNull();
+		expect(row.cotisationPaymentMethod).toBeNull();
+		expect(row.donAmount).toBeNull();
+		expect(row.donPaymentMethod).toBeNull();
 	});
 });
 

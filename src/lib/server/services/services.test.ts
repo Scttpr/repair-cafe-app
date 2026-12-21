@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { testDb, truncateAllTables, closeTestDb } from '$lib/server/db/test-db';
 import * as schema from '$lib/server/db/schema';
 import { getSetting } from './settings';
-import { findMemberByEmail, getMembershipEnd, buildLookup } from './members';
+import { findMemberByEmail, getMembershipEnd, buildLookup, findPossibleDuplicates } from './members';
 import { recordMembership } from './memberships';
 import {
 	recordRepair,
@@ -275,6 +275,68 @@ describe('buildLookup', () => {
 			expect(result.cotisationAjour).toBe(true);
 			expect(result.membershipEndsAt).toBe('2099-12-31');
 		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// members : findPossibleDuplicates (alerte anti-doublon à la validation)
+// ---------------------------------------------------------------------------
+
+describe('findPossibleDuplicates', () => {
+	it("détecte un même identifiant email avec un domaine différent", async () => {
+		const existing = await createMember({ email: 'jean@gmail.com', lastname: 'DUPONT' });
+		const results = await findPossibleDuplicates('jean@gmail.co', 'Jean', 'DUPONT', testDb);
+		expect(results.length).toBe(1);
+		expect(results[0].id).toBe(existing.id);
+		expect(results[0].reason).toContain('domaine différent');
+	});
+
+	it('détecte un email à petite distance (coquille)', async () => {
+		const existing = await createMember({ email: 'jeandupont@example.fr', lastname: 'MARTIN' });
+		const results = await findPossibleDuplicates('jean.dupont@example.fr', 'Paul', 'DURAND', testDb);
+		expect(results.length).toBe(1);
+		expect(results[0].id).toBe(existing.id);
+		expect(results[0].reason).toContain('email proche');
+	});
+
+	it('détecte un même nom complet avec un autre email', async () => {
+		const existing = await createMember({
+			email: 'jean.dupont@work.fr',
+			firstname: 'Jean',
+			lastname: 'DUPONT'
+		});
+		const results = await findPossibleDuplicates('j.dupont@mail.fr', 'Jean', 'Dupont', testDb);
+		expect(results.length).toBe(1);
+		expect(results[0].id).toBe(existing.id);
+		expect(results[0].reason).toContain('même nom complet');
+	});
+
+	it("ignore la correspondance exacte d'email (gérée en amont)", async () => {
+		await createMember({ email: 'jean@example.fr', firstname: 'Jean', lastname: 'DUPONT' });
+		const results = await findPossibleDuplicates('jean@example.fr', 'Jean', 'DUPONT', testDb);
+		expect(results).toEqual([]);
+	});
+
+	it('ne détecte pas un simple homonyme (même nom de famille seul)', async () => {
+		await createMember({ email: 'pierre@example.fr', firstname: 'Pierre', lastname: 'DUPONT' });
+		const results = await findPossibleDuplicates('jean@autre.fr', 'Jean', 'DUPONT', testDb);
+		expect(results).toEqual([]);
+	});
+
+	it('ne retourne rien sans fiche proche', async () => {
+		await createMember({ email: 'marie@example.fr', firstname: 'Marie', lastname: 'MARTIN' });
+		const results = await findPossibleDuplicates('jean@autre.fr', 'Jean', 'DUPONT', testDb);
+		expect(results).toEqual([]);
+	});
+
+	it('limite à 3 suggestions en privilégiant les signaux email', async () => {
+		// 4 fiches avec le même identifiant, domaines différents
+		for (const domain of ['a.fr', 'b.fr', 'c.fr', 'd.fr']) {
+			await createMember({ email: `jean@${domain}`, lastname: 'DUPONT' });
+		}
+		const results = await findPossibleDuplicates('jean@e.fr', 'Jean', 'DUPONT', testDb);
+		expect(results.length).toBe(3);
+		expect(results.every((r) => r.reason.includes('domaine différent'))).toBe(true);
 	});
 });
 

@@ -7,6 +7,7 @@ import {
 	repairDetailsSchema,
 	donationSchema,
 	inscriptionSchema,
+	accueilLookupSchema,
 	accueilSchema,
 	arrivalValidationSchema,
 	arrivalRejectSchema,
@@ -256,6 +257,21 @@ describe('inscriptionSchema', () => {
 	});
 });
 
+describe('accueilLookupSchema', () => {
+	it('accepte un email valide', () => {
+		expect(accueilLookupSchema.safeParse({ email: 'jean@example.fr' }).success).toBe(true);
+	});
+
+	it('rejette un email invalide', () => {
+		expect(accueilLookupSchema.safeParse({ email: 'nope' }).success).toBe(false);
+	});
+
+	it('rejette un email manquant', () => {
+		expect(accueilLookupSchema.safeParse({ email: '' }).success).toBe(false);
+		expect(accueilLookupSchema.safeParse({}).success).toBe(false);
+	});
+});
+
 describe('accueilSchema', () => {
 	const valid = {
 		clientRequestId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
@@ -306,7 +322,12 @@ describe('accueilSchema', () => {
 		expect(accueilSchema.safeParse(sansId).success).toBe(false);
 	});
 
-	it('rejette un prénom manquant', () => {
+	it('accepte un dépôt sans identité (email connu : le service recopie la fiche membre)', () => {
+		const { firstname: _f, lastname: _l, ...sansIdentite } = valid;
+		expect(accueilSchema.safeParse(sansIdentite).success).toBe(true);
+	});
+
+	it('rejette un prénom vide (défense en profondeur, la route normalise déjà)', () => {
 		expect(accueilSchema.safeParse({ ...valid, firstname: '' }).success).toBe(false);
 	});
 

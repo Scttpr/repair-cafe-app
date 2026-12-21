@@ -13,7 +13,7 @@ import {
 	canRecordRepairs,
 	type Role
 } from '$lib/server/roles';
-import { getMembershipEnd } from './members';
+import { findMemberByEmail, getMembershipEnd } from './members';
 import { getSetting } from './settings';
 import { recordMembership } from './memberships';
 import { recordRepair } from './repairs';
@@ -35,8 +35,31 @@ export type CreateArrivalResult =
 	| { ok: false; error: string; status: number };
 
 /**
+ * Étape 1 du parcours public : l'email seul détermine le scénario suivi.
+ * La réponse est volontairement minimale (ni identité, ni dates) pour limiter
+ * l'énumération de membres ; l'accueil vérifie l'identité de vive voix lors
+ * du scan du QR.
+ */
+export type AccueilEmailLookup = { status: 'new' } | { status: 'known'; cotisationAjour: boolean };
+
+export async function lookupArrivalEmail(
+	email: string,
+	database: DbOrTx = db
+): Promise<AccueilEmailLookup> {
+	const member = await findMemberByEmail(email, database);
+	if (!member) return { status: 'new' };
+	const end = await getMembershipEnd(member.id, member.membershipEndsAt, database);
+	return { status: 'known', cotisationAjour: end !== null && end >= todayStr() };
+}
+
+/**
  * Enregistre uniquement une demande en attente. Aucune fiche membre, cotisation,
  * donation, réparation ou présence n'est créée avant la validation authentifiée.
+ *
+ * Identité : lorsque l'email correspond à une fiche membre, celle-ci fait foi
+ * (prénom, nom, coordonnées et consentement recopiés) et toute identité déclarée
+ * dans le formulaire est ignorée — un visiteur ne peut pas usurper une fiche
+ * connue. Pour un email inconnu, prénom et nom sont exigés.
  */
 export async function createArrivalRequest(
 	data: AccueilInput,
@@ -44,6 +67,7 @@ export async function createArrivalRequest(
 ): Promise<CreateArrivalResult> {
 	const clientRequestId = data.clientRequestId;
 	const expiresAt = new Date(Date.now() + ARRIVAL_TTL_MS);
+	const isOwnTransaction = database === db;
 
 	try {
 		return await withTransaction(database, async (tx) => {
@@ -65,6 +89,41 @@ export async function createArrivalRequest(
 				};
 			}
 
+			const member = await findMemberByEmail(data.email, tx);
+			let identity: {
+				firstname: string;
+				lastname: string;
+				phoneMobile: string | null;
+				address: string | null;
+				zip: string | null;
+				town: string | null;
+				consentEmail: boolean;
+			};
+			if (member) {
+				identity = {
+					firstname: member.firstname,
+					lastname: member.lastname,
+					phoneMobile: member.phoneMobile,
+					address: member.address,
+					zip: member.zip,
+					town: member.town,
+					consentEmail: member.consentEmail
+				};
+			} else {
+				if (!data.firstname || !data.lastname) {
+					throw new BusinessRuleError('Prénom et nom requis pour une première visite', 400);
+				}
+				identity = {
+					firstname: data.firstname,
+					lastname: data.lastname,
+					phoneMobile: data.phoneMobile ?? null,
+					address: data.address ?? null,
+					zip: data.zip ?? null,
+					town: data.town ?? null,
+					consentEmail: data.consentEmail ?? false
+				};
+			}
+
 			const today = todayStr();
 			const [session] = await tx
 				.select({ id: schema.sessions.id })
@@ -79,18 +138,15 @@ export async function createArrivalRequest(
 					clientRequestId,
 					tokenHash,
 					sessionId: session?.id ?? null,
-					firstname: data.firstname,
-					lastname: data.lastname,
+					...identity,
 					email: data.email.toLowerCase(),
-					phoneMobile: data.phoneMobile ?? null,
-					address: data.address ?? null,
-					zip: data.zip ?? null,
-					town: data.town ?? null,
-					consentEmail: data.consentEmail,
 					cotisationAmount: data.cotisationAmount?.toString() ?? null,
-					cotisationPaymentMethod: data.cotisationPaymentMethod ?? null,
+					// Un moyen de paiement n'a de sens qu'avec un montant déclaré.
+					cotisationPaymentMethod: data.cotisationAmount
+						? (data.cotisationPaymentMethod ?? null)
+						: null,
 					donAmount: data.donAmount?.toString() ?? null,
-					donPaymentMethod: data.donPaymentMethod ?? null,
+					donPaymentMethod: data.donAmount ? (data.donPaymentMethod ?? null) : null,
 					donAddress: data.donAddress ?? null,
 					donZip: data.donZip ?? null,
 					donTown: data.donTown ?? null,
@@ -111,6 +167,9 @@ export async function createArrivalRequest(
 			};
 		});
 	} catch (error: unknown) {
+		if (isOwnTransaction && error instanceof BusinessRuleError) {
+			return { ok: false, error: error.message, status: error.status };
+		}
 		if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
 			const [existing] = await database
 				.select()

@@ -8,11 +8,27 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import postgres from 'postgres';
+import type { Page } from '@playwright/test';
 
 const connectionString =
 	process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/repaircafe';
 
 export const MAILPIT_URL = process.env.E2E_MAILPIT_URL || 'http://localhost:8025';
+
+/**
+ * Navigation suivie de l'attente de la fin de l'hydratation Svelte.
+ *
+ * En dev, le bootstrap client de SvelteKit passe par un import() dynamique
+ * résolu après l'événement « load » : un fill joué immédiatement après
+ * page.goto() peut donc être écrasé par l'hydratation (l'effet de template
+ * `value={...}` réécrit la valeur initiale dans le champ). Attendre
+ * networkidle garantit que les modules sont chargés et l'hydratation terminée
+ * avant toute interaction. Sans effet sur une app déjà hydratée.
+ */
+export async function gotoHydrated(page: Page, url: string): Promise<void> {
+	await page.goto(url);
+	await page.waitForLoadState('networkidle');
+}
 
 /** Fichier temporaire partageant l'email admin éphémère entre setup et workers. */
 const ADMIN_EMAIL_FILE = join(process.cwd(), 'test-results', '.e2e-admin-email');
@@ -71,8 +87,8 @@ async function deleteE2eSessionIfSafe(sql: postgres.Sql): Promise<void> {
 }
 
 /**
- * Crée une séance repair future jetable (J+7) pour que le test public
- * d'inscription soit autonome : /inscription ne liste que les séances à
+ * Crée une séance repair future jetable (J+7) pour que les tests d'accueil
+ * soient autonomes : la page de validation admin ne liste que les séances à
  * venir (date >= todayStr()). Le label marqueur permet au teardown de ne
  * supprimer que cette séance, sans toucher aux autres données.
  */

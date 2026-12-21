@@ -2,15 +2,16 @@ import { fail } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { accueilSchema, firstError } from '$lib/validation';
+import { accueilLookupSchema, accueilSchema, firstError } from '$lib/validation';
 import { clientIp, rateLimiter } from '$lib/server/rate-limit';
 import { todayStr } from '$lib/dates';
-import { createArrivalRequest } from '$lib/server/services/accueil';
+import { createArrivalRequest, lookupArrivalEmail } from '$lib/server/services/accueil';
+import { getSetting } from '$lib/server/services/settings';
 import QRCode from 'qrcode';
 import type { Actions, PageServerLoad } from './$types';
 
 export interface AccueilRecap {
-	firstname: string;
+	firstname: string | null;
 	requestId: number;
 	expiresAt: string;
 	qrCodeDataUrl: string;
@@ -47,12 +48,36 @@ export const load: PageServerLoad = async () => {
 		todaySession: todaySession ?? null,
 		qrCodeDataUrl,
 		accueilUrl,
-		requestKey: crypto.randomUUID()
+		requestKey: crypto.randomUUID(),
+		// Montant habituel de cotisation, pour pré-remplir la déclaration du
+		// visiteur (setting public par nature ; vide si non configuré).
+		defaultCotisationAmount: await getSetting('default_membership_amount', '')
 	};
 };
 
 export const actions: Actions = {
-	default: async ({ request, getClientAddress }) => {
+	/** Étape 1 : l'email détermine le scénario (nouveau / cotisation due / à jour). */
+	lookup: async ({ request, getClientAddress }) => {
+		if (!rateLimiter.allow(`accueil:lookup:${clientIp(getClientAddress)}`, 30, 10 * 60 * 1000)) {
+			return fail(429, { error: 'Trop de recherches. Réessayez dans quelques minutes.' });
+		}
+
+		const formData = await request.formData();
+		const parsed = accueilLookupSchema.safeParse({
+			email: String(formData.get('email') ?? '')
+				.trim()
+				.toLowerCase()
+		});
+		if (!parsed.success) {
+			return fail(400, { error: firstError(parsed) });
+		}
+
+		const lookup = await lookupArrivalEmail(parsed.data.email);
+		return { lookup: { email: parsed.data.email, ...lookup } };
+	},
+
+	/** Soumission finale : toutes les étapes sont réunies, le serveur re-vérifie tout. */
+	submit: async ({ request, getClientAddress }) => {
 		if (!rateLimiter.allow(`accueil:submit:${clientIp(getClientAddress)}`, 20, 10 * 60 * 1000)) {
 			return fail(429, { error: 'Trop de demandes. Réessayez dans quelques minutes.' });
 		}
@@ -66,9 +91,9 @@ export const actions: Actions = {
 		};
 		const raw = {
 			clientRequestId: str('clientRequestId') ?? '',
-			firstname: str('firstname') ?? '',
-			lastname: str('lastname') ?? '',
 			email: (str('email') ?? '').toLowerCase(),
+			firstname: str('firstname'),
+			lastname: str('lastname'),
 			phoneMobile: str('phoneMobile'),
 			address: str('address'),
 			zip: str('zip'),
@@ -78,9 +103,6 @@ export const actions: Actions = {
 			cotisationPaymentMethod: str('cotisationPaymentMethod'),
 			donAmount: str('donAmount'),
 			donPaymentMethod: str('donPaymentMethod'),
-			donAddress: str('donAddress'),
-			donZip: str('donZip'),
-			donTown: str('donTown'),
 			objectDescription: str('objectDescription') ?? '',
 			category: str('category'),
 			breakageDescription: str('breakageDescription')
@@ -115,7 +137,9 @@ export const actions: Actions = {
 			: [];
 
 		const recap: AccueilRecap = {
-			firstname: parsed.data.firstname,
+			// Le prénom n'est restitué que s'il a été saisi dans le formulaire :
+			// pour un membre reconnu, l'identité reste côté serveur.
+			firstname: parsed.data.firstname ?? null,
 			requestId: result.requestId,
 			expiresAt: result.expiresAt.toISOString(),
 			qrCodeDataUrl,

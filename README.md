@@ -23,8 +23,7 @@ propre à une structure.
 | **Formations** | Ateliers thématiques (soudure, vélo, couture...) : formateur, jauge de places revérifiée dans la transaction, inscriptions idempotentes et liste des participants |
 | **Réparations** | Création et édition des fiches objets (catégorie, résultat, poids, résolution, CO₂ évité) ; CO₂ saisi manuellement ou calculé avec le facteur configurable ; statistiques d'impact |
 | **Dons & CERFA** | Enregistrement des dons, reçus fiscaux PDF numérotés par année dans un registre concurrence-safe, snapshot immuable et envoi par email |
-| **Inscription** | Parcours public distinct (`/inscription`) pour une séance ou une formation : participation et fiche objet pour une réparation, jauge contrôlée, retry sans doublon et confirmation email selon le consentement réel |
-| **Accueil permanence** | À `/accueil`, le visiteur dépose une demande et reçoit un QR code valable 24 h. **Aucun membre, paiement, don, réparation ou pointage n'est créé à cette étape.** Un membre de l'équipe authentifié scanne le QR (caméra ou saisie manuelle), vérifie le profil et les règlements avec le visiteur, puis l'oriente vers une table dans `/admin/arrivals/scan`. Toute opération financière exige un trésorier ou un administrateur. |
+| **Accueil permanence** | À `/accueil`, parcours public en étapes : le visiteur saisit son email, puis — selon qu'il est connu et à jour de cotisation — complète son inscription et/ou déclare sa cotisation, décrit son objet et reçoit un QR code valable 24 h. **Aucun membre, paiement, don, réparation ou pointage n'est créé à cette étape.** Un membre de l'équipe authentifié scanne le QR (caméra ou saisie manuelle), vérifie le profil et les règlements avec le visiteur, puis l'oriente vers une table dans `/admin/arrivals/scan`. Toute opération financière exige un trésorier ou un administrateur. |
 | **Paramètres** | Informations association (pour CERFA), valeurs par défaut (cotisation, lieu/horaires), facteur CO₂, gestion des utilisateurs et rôles |
 
 ## Stack technique
@@ -91,29 +90,54 @@ pour configurer votre association :
 Le seed est **non destructif** : le relancer n'écrase jamais la configuration
 existante.
 
-### Accueil en permanence : dépôt public puis validation humaine
+### Accueil en permanence : parcours à étapes puis validation humaine
 
-Le parcours est volontairement séparé de l'inscription en ligne :
+Le parcours public est volontairement séparé de toute écriture métier :
 
-`Visiteur sur /accueil → demande en attente + QR → scan par l'équipe → profil validé → table assignée`
+`Visiteur sur /accueil → email → (inscription et/ou cotisation selon le cas) → objet → QR → scan par l'équipe → profil validé → table assignée`
 
-1. Le visiteur déclare son identité, son objet et d'éventuels montants. Le serveur
-   crée uniquement un enregistrement dans `arrival_requests`, en attente et
-   expirant après 24 h. Un retry avec le même identifiant client retrouve la
-   même demande au lieu de la dupliquer.
-2. Le QR contient une URL vers une route administrateur avec un token opaque. Seul
+1. **Email** : le visiteur saisit son email. Le serveur recherche une fiche
+   membre et renvoie un branchement minimal (nouveau visiteur / membre connu,
+   cotisation à jour ou échue) — jamais d'identité ni de dates. Cette recherche
+   est rate-limitée pour limiter l'énumération de membres.
+2. **Étapes conditionnelles** : un email inconnu passe par l'inscription
+   (coordonnées) puis la cotisation ; un membre dont la cotisation a expiré ne
+   repasse que par la cotisation ; un membre à jour va directement à l'objet.
+   La cotisation est **pré-remplie avec le montant habituel**
+   (`default_membership_amount`, modifiable) et un **don en complément
+   optionnel** est proposé à côté. Les montants saisis sont des déclarations à
+   confirmer sur place, jamais des paiements en ligne. La navigation entre
+   étapes requiert JavaScript.
+3. **Objet et QR** : une seule soumission finale réunit toutes les étapes. Le
+   serveur re-vérifie tout : pour un email connu, l'identité est recopiée depuis
+   la fiche membre (le formulaire ne peut pas l'écraser — anti-usurpation) ; pour
+   un email inconnu, prénom et nom sont exigés. Seul un enregistrement dans
+   `arrival_requests` est créé, en attente et expirant après 24 h. Un retry avec
+   le même identifiant client retrouve la même demande au lieu de la dupliquer.
+4. Le QR contient une URL vers une route administrateur avec un token opaque. Seul
    le SHA-256 du token est stocké ; le secret HMAC est conservé dans les paramètres
    serveur. À ce stade, aucune fiche membre, cotisation, don, réparation ou présence
-   n'est créée et aucune donnée membre n'est recherchée publiquement.
-3. Dans **Admin > Valider un accueil**, un bénévole, trésorier ou administrateur
+   n'est créée.
+5. Dans **Admin > Valider un accueil**, un bénévole, trésorier ou administrateur
    authentifié utilise la caméra (`BarcodeDetector`) ou colle le contenu du QR.
    Il compare les données avec le visiteur, choisit la séance et une table de cette
-   séance, puis valide ou refuse la demande dans une transaction.
-4. La validation crée les écritures nécessaires et oriente le visiteur. Le QR est
-   ensuite consommé : un nouveau scan ne peut pas rejouer l'opération. Un bénévole
-   peut valider le profil existant d'un membre dont la cotisation est à jour, sans
-   règlement à confirmer. La création d'un profil, une cotisation due, les dons,
-   les CERFA et la réactivation d'une archive exigent un trésorier ou un administrateur.
+   séance, puis valide ou refuse la demande dans une transaction. Sans
+   correspondance exacte d'email, des **fiches proches sont signalées**
+   (même identifiant avec un autre domaine, email à petite distance d'édition,
+   même nom complet) pour éviter de créer un doublon — alerte non bloquante,
+   le staff décide.
+6. La validation crée les écritures nécessaires (membre, cotisation, don, réparation,
+   présence à la table) — le visiteur apparaît alors dans la feuille de séance — et
+   oriente le visiteur. Le QR est ensuite consommé : un nouveau scan ne peut pas
+   rejouer l'opération. Un bénévole peut valider le profil existant d'un membre dont
+   la cotisation est à jour, sans règlement à confirmer. La création d'un profil, une
+   cotisation due, les dons, les CERFA et la réactivation d'une archive exigent un
+   trésorier ou un administrateur.
+
+> **Note** : l'ancienne page publique `/inscription` (pré-inscription à une séance
+> ou une formation, avec écriture immédiate) a été retirée. Le service
+> `registerForSession` et son schéma sont conservés dans `src/lib/server/services/`
+> pour une éventuelle réintroduction ; plus aucune route ne les appelle.
 
 ### En développement (avec Docker, hot reload)
 
@@ -287,9 +311,11 @@ nix-shell -p nodejs_22 chromium --run \
   "E2E_CHROMIUM_PATH=\$(which chromium) npm run test:e2e"
 ```
 
-Couverture : landing, inscription publique avec email de confirmation lu dans
-Mailpit, dépôt d'accueil sans création de membre, connexion admin par magic link,
-scan/validation du QR avec orientation vers une table et rejeu du QR refusé.
+Couverture : landing, retrait de l'ancienne page /inscription (404), parcours
+d'accueil à étapes pour un nouveau visiteur (email → inscription → cotisation →
+objet → QR) puis scan/validation du QR avec orientation vers une table et rejeu
+du QR refusé, membre connu à jour allant directement à l'étape objet, membre à
+cotisation échue passant par l'étape cotisation, connexion admin par magic link.
 Les tests utilisent des données jetables `@e2e.test` supprimées automatiquement
 au teardown. Utiliser de préférence une base dédiée : si la séance marqueur est
 encore référencée par une donnée inconnue, le cleanup s'interrompt au lieu de
@@ -299,7 +325,11 @@ ces tests sur une app et un Mailpit éphémères.
 
 Note : le rate limiting s'applique aussi aux tests — espacez les runs de
 quelques minutes si une limite est atteinte (login : 5/15 min par email et
-30/15 min par IP ; inscription : 10/10 min ; accueil : 20/10 min).
+30/15 min par IP ; accueil : recherche email 30/10 min et dépôt 20/10 min).
+Autre piège de dev : le bootstrap client de SvelteKit s'hydrate après l'événement
+`load` (import dynamique) — les tests attendent `networkidle` après chaque
+`page.goto()` (helper `gotoHydrated`) pour qu'un fill ne soit pas écrasé par
+l'hydratation.
 
 ## Structure du projet
 
@@ -349,8 +379,7 @@ quelques minutes si une limite est atteinte (login : 5/15 min par email et
 │       ├── login/              # demande magic link
 │       ├── auth/verify/        # validation token
 │       ├── logout/
-│       ├── inscription/        # formulaire public + QR code
-│       ├── accueil/            # dépôt public d'arrivée + QR, sans écriture métier
+│       ├── accueil/            # parcours public d'arrivée en étapes + QR, sans écriture métier
 │       ├── healthz/            # sonde de santé (healthchecks Docker, supervision)
 │       └── admin/
 │           ├── +page.svelte    # dashboard (stats, alertes selon permissions)
@@ -391,6 +420,11 @@ sans lui transmettre les montants ni les dates correspondantes.
   HMAC opaque dont seul le SHA-256 est stocké. La validation authentifiée est
   transactionnelle et consomme la demande. Les montants, dates de cotisation,
   `tokenHash` et `clientRequestId` ne sont pas sérialisés pour un bénévole.
+  La recherche d'email de l'étape 1 ne révèle que le branchement du parcours
+  (email connu ou non, cotisation à jour ou non) — jamais d'identité ni de
+  dates — et elle est rate-limitée (30/10 min par IP) ; pour un email connu,
+  l'identité de la demande est recopiée depuis la fiche membre côté serveur,
+  jamais depuis le formulaire (anti-usurpation).
 - **Sessions** : cookies httpOnly, sameSite=lax, secure en prod, expiration 30 j glissante
 - **CSRF** : protection SvelteKit native (`checkOrigin`)
 - **Autorisations** : garde centralisée (`src/lib/server/guards.ts`) appliquée sur

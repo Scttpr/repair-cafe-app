@@ -2,35 +2,137 @@
 	import { enhance } from '$app/forms';
 	import CityZipField from '$lib/components/CityZipField.svelte';
 	import { formatDate, formatTime } from '$lib/format';
-	import { REPAIR_CATEGORIES } from '$lib/constants';
+	import { PAYMENT_METHODS, REPAIR_CATEGORIES } from '$lib/constants';
 	import type { ActionData, PageData } from './$types';
 	import type { AccueilRecap } from './+page.server';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	type Step = 'email' | 'inscription' | 'cotisation' | 'objet';
+	type Branch = 'new' | 'known_due' | 'known_ok';
 
 	interface AccueilActionData {
 		error?: string;
 		values?: Record<string, string | boolean | undefined>;
 		success?: boolean;
 		recap?: AccueilRecap;
+		lookup?: { email: string; status: 'new' | 'known'; cotisationAjour?: boolean };
 	}
 
 	const actionData = $derived((form ?? {}) as AccueilActionData);
 	const recap = $derived(actionData.success ? actionData.recap : null);
 	const subtitle = $derived(data.assocTown || data.assocName);
-	let loading = $state(false);
-	let showQr = $state(false);
 
 	const fv = (key: string): string => {
 		const value = actionData.values?.[key];
 		return typeof value === 'string' ? value : '';
 	};
-	const fb = (key: string): boolean => actionData.values?.[key] === true;
+
+	// Scénario déduit de la réponse du lookup (repli sans JavaScript :
+	// la page se réaffiche directement sur l'étape suivante).
+	const lookupBranch = $derived<Branch | null>(
+		actionData.lookup
+			? actionData.lookup.status === 'new'
+				? 'new'
+				: actionData.lookup.cotisationAjour
+					? 'known_ok'
+					: 'known_due'
+			: null
+	);
+
+	// Champs collectés au fil des étapes. Seule l'étape courante est rendue ;
+	// les valeurs des étapes précédentes partent en inputs cachés lors de la
+	// soumission finale, et le serveur re-vérifie tout (identité comprise).
 	// svelte-ignore state_referenced_locally
-	let town = $state(fv('town'));
+	let fields = $state({
+		email: actionData.lookup?.email ?? fv('email'),
+		firstname: fv('firstname'),
+		lastname: fv('lastname'),
+		phoneMobile: fv('phoneMobile'),
+		address: fv('address'),
+		town: fv('town'),
+		zip: fv('zip'),
+		consentEmail: actionData.values?.consentEmail === true,
+		// Pré-rempli avec le montant habituel si le scénario (repli sans JS)
+		// passe par l'étape cotisation.
+		cotisationAmount:
+			fv('cotisationAmount') ||
+			(lookupBranch && lookupBranch !== 'known_ok' ? data.defaultCotisationAmount : ''),
+		cotisationPaymentMethod: fv('cotisationPaymentMethod') || 'especes',
+		donAmount: fv('donAmount'),
+		donPaymentMethod: fv('donPaymentMethod') || 'especes',
+		objectDescription: fv('objectDescription'),
+		category: fv('category'),
+		breakageDescription: fv('breakageDescription')
+	});
+
 	// svelte-ignore state_referenced_locally
-	let zip = $state(fv('zip'));
+	let branch = $state<Branch | null>(lookupBranch);
+	// svelte-ignore state_referenced_locally
+	let step = $state<Step>(
+		lookupBranch === 'new'
+			? 'inscription'
+			: lookupBranch === 'known_due'
+				? 'cotisation'
+				: lookupBranch === 'known_ok'
+					? 'objet'
+					: 'email'
+	);
+	let stepError = $state<string | null>(null);
+	let lookingUp = $state(false);
+	let loading = $state(false);
+	let showQr = $state(false);
+
 	const categories = REPAIR_CATEGORIES;
+	const paymentMethods = PAYMENT_METHODS;
+
+	// Chemin des étapes selon le scénario : un membre à jour va directement
+	// à l'objet, un email inconnu passe par l'inscription puis la cotisation.
+	const path = $derived<Step[]>(
+		branch === 'new'
+			? ['email', 'inscription', 'cotisation', 'objet']
+			: branch === 'known_due'
+				? ['email', 'cotisation', 'objet']
+				: ['email', 'objet']
+	);
+	const stepIndex = $derived(path.indexOf(step));
+
+	function goBack() {
+		if (stepIndex > 0) {
+			stepError = null;
+			step = path[stepIndex - 1];
+		}
+	}
+
+	/**
+	 * Pré-remplit la cotisation avec le montant habituel de l'association
+	 * lorsque le scénario passe par l'étape cotisation (sans écraser une
+	 * valeur déjà saisie) ; réinitialise les déclarations financières pour
+	 * un membre à jour, qui ne voit pas cette étape.
+	 */
+	function applyCotisationDefault() {
+		if (branch === 'known_ok') {
+			fields.cotisationAmount = '';
+			fields.donAmount = '';
+		} else if (branch && !fields.cotisationAmount) {
+			fields.cotisationAmount = data.defaultCotisationAmount;
+		}
+	}
+
+	function continueFromInscription() {
+		if (!fields.firstname.trim() || !fields.lastname.trim()) {
+			stepError = 'Merci d’indiquer votre prénom et votre nom.';
+			return;
+		}
+		stepError = null;
+		applyCotisationDefault();
+		step = 'cotisation';
+	}
+
+	function continueToObject() {
+		stepError = null;
+		step = 'objet';
+	}
 
 	function formatExpiry(value: string): string {
 		return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short' }).format(
@@ -41,7 +143,7 @@
 
 <svelte:head>
 	<title>Accueil — {data.assocName}</title>
-	<meta name="description" content="Déposez votre arrivée en permanence, puis faites valider vos informations par l'accueil." />
+	<meta name="description" content="Signalez votre arrivée en permanence, puis faites valider vos informations par l'accueil." />
 </svelte:head>
 
 <div class="min-h-screen bg-lavender-light">
@@ -63,13 +165,14 @@
 					</svg>
 				</div>
 				<div>
-					<h2 class="text-xl font-black text-primary">Merci {recap.firstname} !</h2>
+					<h2 class="text-xl font-black text-primary">{recap.firstname ? `Merci ${recap.firstname} !` : 'Merci !'}</h2>
 					<p class="text-primary/70 mt-2">Votre demande n° {recap.requestId} est en attente de validation.</p>
 				</div>
 
 				<div class="rounded-lg bg-accent-50 border border-accent-200 px-4 py-3 text-sm text-accent-800 text-left">
-					<strong>Aucun paiement n'est enregistré à cette étape.</strong> Présentez ce QR code à un membre de l'équipe.
-					Après connexion, il vérifiera vos données avec vous, confirmera les éventuels règlements et vous orientera vers une table.
+					<strong>Aucun paiement n'est enregistré à cette étape.</strong> Présentez ce QR code à l'accueil :
+					un membre de l'équipe vérifiera vos informations (inscription, cotisation) avec vous,
+					confirmera les éventuels règlements et vous orientera vers une table.
 				</div>
 
 				<div class="inline-block bg-white p-4 rounded-card shadow-card">
@@ -84,87 +187,226 @@
 				<a href="/accueil" class="btn-outline inline-block">Enregistrer une autre personne</a>
 			</div>
 		{:else}
-			<div class="text-center mb-8">
-				<h2 class="text-2xl font-black text-primary">Bienvenue au Repair Café !</h2>
-				<p class="text-primary/70 mt-2">
-					Déclarez votre arrivée et votre objet. Un membre de l'équipe validera ensuite vos informations après scan du QR code.
-				</p>
-			</div>
+			{#if branch}
+				<p class="text-center text-xs text-primary/40 mb-4">Étape {stepIndex + 1} sur {path.length}</p>
+			{/if}
 
-			{#if actionData.error}
+			{#if stepError}
+				<div class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 mb-6" role="alert">
+					{stepError}
+				</div>
+			{:else if actionData.error && step === 'objet'}
 				<div class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 mb-6" role="alert">
 					{actionData.error}
 				</div>
 			{/if}
 
-			<form
-				method="POST"
-				use:enhance={() => {
-					loading = true;
-					return async ({ update }) => {
-						await update();
-						loading = false;
-					};
-				}}
-				class="card p-6 sm:p-8 space-y-6"
-			>
-				<input type="hidden" name="clientRequestId" value={fv('clientRequestId') || data.requestKey} />
+			{#if step === 'email'}
+				<div class="text-center mb-8">
+					<h2 class="text-2xl font-black text-primary">Bienvenue au Repair Café !</h2>
+					<p class="text-primary/70 mt-2">
+						Indiquez votre email : il nous permet de retrouver votre fiche et de vous éviter de ressaisir vos informations.
+					</p>
+				</div>
 
-				<fieldset class="space-y-4">
-					<legend class="label">Vos coordonnées</legend>
+				<form
+					method="POST"
+					action="?/lookup"
+					use:enhance={() => {
+						lookingUp = true;
+						stepError = null;
+						return async ({ result }) => {
+							lookingUp = false;
+							if (result.type === 'success' && result.data?.lookup) {
+								const lookup = result.data.lookup as {
+									email: string;
+									status: 'new' | 'known';
+									cotisationAjour?: boolean;
+								};
+								fields.email = lookup.email;
+								branch =
+									lookup.status === 'new'
+										? 'new'
+										: lookup.cotisationAjour
+											? 'known_ok'
+											: 'known_due';
+								step =
+									branch === 'new' ? 'inscription' : branch === 'known_due' ? 'cotisation' : 'objet';
+								applyCotisationDefault();
+							} else if (result.type === 'failure') {
+								stepError =
+									(result.data?.error as string | undefined) ??
+									'Vérification impossible. Réessayez.';
+							}
+						};
+					}}
+					class="card p-6 sm:p-8 space-y-6"
+				>
+					<div>
+						<label for="email" class="label">Votre email <span class="text-accent">*</span></label>
+						<input
+							type="email"
+							id="email"
+							name="email"
+							required
+							autocomplete="email"
+							class="input"
+							bind:value={fields.email}
+						/>
+					</div>
+					<button type="submit" class="btn-primary w-full text-base py-3" disabled={lookingUp}>
+						{lookingUp ? 'Recherche en cours...' : 'Continuer'}
+					</button>
+				</form>
+			{:else if step === 'inscription'}
+				<div class="mb-6">
+					<h2 class="text-xl font-black text-primary">Première visite : vos coordonnées</h2>
+					<p class="text-sm text-primary/70 mt-1">
+						Nous ne trouvons pas de fiche pour cet email. Ces informations seront vérifiées avec vous à l'accueil.
+					</p>
+				</div>
+
+				<div class="card p-6 sm:p-8 space-y-6">
 					<div class="grid grid-cols-2 gap-4">
 						<div>
 							<label for="firstname" class="label text-xs">Prénom <span class="text-accent">*</span></label>
-							<input id="firstname" name="firstname" required maxlength="100" autocomplete="given-name" class="input" value={fv('firstname')} />
+							<input id="firstname" maxlength="100" autocomplete="given-name" class="input" bind:value={fields.firstname} />
 						</div>
 						<div>
 							<label for="lastname" class="label text-xs">Nom <span class="text-accent">*</span></label>
-							<input id="lastname" name="lastname" required maxlength="100" autocomplete="family-name" class="input" value={fv('lastname')} />
+							<input id="lastname" maxlength="100" autocomplete="family-name" class="input" bind:value={fields.lastname} />
 						</div>
-					</div>
-					<div>
-						<label for="email" class="label text-xs">Email <span class="text-accent">*</span></label>
-						<input type="email" id="email" name="email" required autocomplete="email" class="input" value={fv('email')} />
 					</div>
 					<div>
 						<label for="phoneMobile" class="label text-xs">Téléphone (optionnel)</label>
-						<input type="tel" id="phoneMobile" name="phoneMobile" maxlength="20" autocomplete="tel" class="input" value={fv('phoneMobile')} />
+						<input type="tel" id="phoneMobile" maxlength="20" autocomplete="tel" class="input" bind:value={fields.phoneMobile} />
 					</div>
-				</fieldset>
-
-				<fieldset class="space-y-4">
-					<legend class="label">Adresse (nécessaire uniquement pour un reçu fiscal)</legend>
-					<div>
-						<label for="address" class="label text-xs">Adresse</label>
-						<input id="address" name="address" maxlength="300" autocomplete="street-address" class="input" value={fv('address')} />
+					<fieldset class="space-y-4">
+						<legend class="label">Adresse (utile uniquement pour un reçu fiscal)</legend>
+						<div>
+							<label for="address" class="label text-xs">Adresse</label>
+							<input id="address" maxlength="300" autocomplete="street-address" class="input" bind:value={fields.address} />
+						</div>
+						<CityZipField bind:town={fields.town} bind:zip={fields.zip} idPrefix="identity" />
+					</fieldset>
+					<label class="flex items-start gap-3 cursor-pointer">
+						<input type="checkbox" bind:checked={fields.consentEmail} class="w-4 h-4 mt-1 rounded border-lavender text-primary" />
+						<span class="text-sm text-primary/70">J'accepte de recevoir les communications de l'association. Ce choix pourra être vérifié et modifié par l'accueil.</span>
+					</label>
+					<div class="flex gap-3">
+						<button type="button" class="btn-outline" onclick={goBack}>Retour</button>
+						<button type="button" class="btn-primary flex-1" onclick={continueFromInscription}>Continuer</button>
 					</div>
-					<CityZipField bind:town bind:zip idPrefix="identity" />
-				</fieldset>
+				</div>
+			{:else if step === 'cotisation'}
+				<div class="mb-6">
+					<h2 class="text-xl font-black text-primary">Cotisation</h2>
+					<p class="text-sm text-primary/70 mt-1">
+						{#if branch === 'known_due'}
+							Votre cotisation est arrivée à échéance : vous pourrez la renouveler sur place, à l'accueil.
+						{:else}
+							La cotisation donne accès aux permanences. Vous pourrez la régler sur place, à l'accueil.
+						{/if}
+					</p>
+				</div>
 
-				<fieldset class="space-y-4">
-					<legend class="label">Déclarations à confirmer sur place</legend>
-					<p class="text-xs text-primary/60">Ces montants ne sont pas encaissés en ligne. L'accueil les vérifiera avant toute écriture comptable.</p>
+				<div class="card p-6 sm:p-8 space-y-6">
+					<p class="text-xs text-primary/60">
+						Aucun paiement en ligne. Les montants ci-dessous sont des déclarations : l'accueil les confirmera avant toute écriture comptable.
+					</p>
 					<div class="grid grid-cols-2 gap-4">
 						<div>
-							<label for="cotisationAmount" class="label text-xs">Cotisation déclarée (€)</label>
-							<input id="cotisationAmount" name="cotisationAmount" inputmode="decimal" class="input" value={fv('cotisationAmount')} />
+							<label for="cotisationAmount" class="label text-xs">Cotisation (€)</label>
+							<input id="cotisationAmount" inputmode="decimal" class="input" bind:value={fields.cotisationAmount} />
+							{#if data.defaultCotisationAmount}
+								<p class="text-xs text-primary/40 mt-1">Montant habituel pré-rempli, modifiable.</p>
+							{/if}
 						</div>
 						<div>
-							<label for="donAmount" class="label text-xs">Don déclaré (€)</label>
-							<input id="donAmount" name="donAmount" inputmode="decimal" class="input" value={fv('donAmount')} />
+							<label for="cotisationPaymentMethod" class="label text-xs">Moyen de paiement</label>
+							<select id="cotisationPaymentMethod" class="input" bind:value={fields.cotisationPaymentMethod}>
+								{#each paymentMethods as method}
+									<option value={method.value}>{method.label}</option>
+								{/each}
+							</select>
 						</div>
 					</div>
-				</fieldset>
+					<div class="border-t border-lavender pt-4 grid grid-cols-2 gap-4">
+						<div>
+							<label for="donAmount" class="label text-xs">Don en complément (optionnel, €)</label>
+							<input id="donAmount" inputmode="decimal" class="input" bind:value={fields.donAmount} placeholder="Ex : 5" />
+						</div>
+						<div>
+							<label for="donPaymentMethod" class="label text-xs">Moyen de paiement du don</label>
+							<select id="donPaymentMethod" class="input" bind:value={fields.donPaymentMethod}>
+								{#each paymentMethods as method}
+									<option value={method.value}>{method.label}</option>
+								{/each}
+							</select>
+						</div>
+					</div>
+					<p class="text-xs text-primary/40">
+						Facultatif : un don en complément de la cotisation ouvre droit à un reçu fiscal, établi par l'accueil.
+					</p>
+					<div class="flex gap-3">
+						<button type="button" class="btn-outline" onclick={goBack}>Retour</button>
+						<button type="button" class="btn-primary flex-1" onclick={continueToObject}>Continuer</button>
+					</div>
+				</div>
+			{:else}
+				<div class="mb-6">
+					<h2 class="text-xl font-black text-primary">Votre objet à réparer</h2>
+					<p class="text-sm text-primary/70 mt-1">
+						{#if branch === 'known_ok'}
+							Votre fiche est à jour. Décrivez votre objet, puis présentez le QR code à l'accueil.
+						{:else}
+							Dernière étape : décrivez votre objet, puis présentez le QR code à l'accueil.
+						{/if}
+					</p>
+				</div>
 
-				<fieldset class="space-y-4">
-					<legend class="label">Votre objet à réparer <span class="text-accent">*</span></legend>
+				<form
+					method="POST"
+					action="?/submit"
+					use:enhance={() => {
+						loading = true;
+						return async ({ update }) => {
+							await update();
+							loading = false;
+						};
+					}}
+					class="card p-6 sm:p-8 space-y-6"
+				>
+					<!-- Valeurs collectées aux étapes précédentes -->
+					<input type="hidden" name="clientRequestId" value={fv('clientRequestId') || data.requestKey} />
+					<input type="hidden" name="email" value={fields.email} />
+					<input type="hidden" name="firstname" value={fields.firstname} />
+					<input type="hidden" name="lastname" value={fields.lastname} />
+					<input type="hidden" name="phoneMobile" value={fields.phoneMobile} />
+					<input type="hidden" name="address" value={fields.address} />
+					<input type="hidden" name="town" value={fields.town} />
+					<input type="hidden" name="zip" value={fields.zip} />
+					{#if fields.consentEmail}<input type="hidden" name="consentEmail" value="on" />{/if}
+					<input type="hidden" name="cotisationAmount" value={fields.cotisationAmount} />
+					<input type="hidden" name="cotisationPaymentMethod" value={fields.cotisationPaymentMethod} />
+					<input type="hidden" name="donAmount" value={fields.donAmount} />
+					<input type="hidden" name="donPaymentMethod" value={fields.donPaymentMethod} />
+
 					<div>
 						<label for="objectDescription" class="label text-xs">Description <span class="text-accent">*</span></label>
-						<input id="objectDescription" name="objectDescription" required maxlength="300" class="input" value={fv('objectDescription')} placeholder="Ex : grille-pain qui ne chauffe plus" />
+						<input
+							id="objectDescription"
+							name="objectDescription"
+							required
+							maxlength="300"
+							class="input"
+							bind:value={fields.objectDescription}
+							placeholder="Ex : grille-pain qui ne chauffe plus"
+						/>
 					</div>
 					<div>
 						<label for="category" class="label text-xs">Catégorie</label>
-						<select id="category" name="category" class="input" value={fv('category')}>
+						<select id="category" name="category" class="input" bind:value={fields.category}>
 							<option value="">— Choisir —</option>
 							{#each categories as category}
 								<option value={category.value}>{category.label}</option>
@@ -173,19 +415,23 @@
 					</div>
 					<div>
 						<label for="breakageDescription" class="label text-xs">Que se passe-t-il ?</label>
-						<textarea id="breakageDescription" name="breakageDescription" rows="3" maxlength="1000" class="input">{fv('breakageDescription')}</textarea>
+						<textarea
+							id="breakageDescription"
+							name="breakageDescription"
+							rows="3"
+							maxlength="1000"
+							class="input"
+							bind:value={fields.breakageDescription}
+						></textarea>
 					</div>
-				</fieldset>
-
-				<label class="flex items-start gap-3 cursor-pointer">
-					<input type="checkbox" name="consentEmail" checked={fb('consentEmail')} class="w-4 h-4 mt-1 rounded border-lavender text-primary" />
-					<span class="text-sm text-primary/70">J'accepte de recevoir les communications de l'association. Ce choix pourra être vérifié et modifié par l'accueil.</span>
-				</label>
-
-				<button type="submit" class="btn-primary w-full text-base py-3" disabled={loading}>
-					{loading ? 'Enregistrement de la demande...' : 'Déposer ma demande et afficher le QR code'}
-				</button>
-			</form>
+					<div class="flex gap-3">
+						<button type="button" class="btn-outline" onclick={goBack}>Retour</button>
+						<button type="submit" class="btn-primary flex-1 text-base py-3" disabled={loading}>
+							{loading ? 'Enregistrement de la demande...' : 'Terminer et afficher mon QR code'}
+						</button>
+					</div>
+				</form>
+			{/if}
 
 			<div class="mt-8 text-center">
 				<button type="button" class="text-sm text-primary/40 hover:text-primary underline" onclick={() => (showQr = !showQr)}>

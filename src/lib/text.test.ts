@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normName } from './text';
+import { normName, levenshtein } from './text';
 
 describe('normName', () => {
 	it('met en minuscules', () => {
@@ -44,5 +44,33 @@ describe('normName', () => {
 		expect(normName('DUPONT') === normName('  Dupont  ')).toBe(true);
 		// Mais "Dupont" et "Durand" restent différents
 		expect(normName('Dupont') === normName('Durand')).toBe(false);
+	});
+});
+
+describe('levenshtein', () => {
+	it('retourne 0 pour des chaînes identiques', () => {
+		expect(levenshtein('jean@example.fr', 'jean@example.fr')).toBe(0);
+		expect(levenshtein('', '')).toBe(0);
+	});
+
+	it('compte les insertions, suppressions et substitutions', () => {
+		expect(levenshtein('chat', 'chats')).toBe(1); // insertion
+		expect(levenshtein('chats', 'chat')).toBe(1); // suppression
+		expect(levenshtein('chat', 'chut')).toBe(1); // substitution
+		expect(levenshtein('kitten', 'sitting')).toBe(3); // cas classique
+	});
+
+	it('gère les chaînes vides', () => {
+		expect(levenshtein('', 'abc')).toBe(3);
+		expect(levenshtein('abc', '')).toBe(3);
+	});
+
+	it('cas métier : repère une coquille de domaine email', () => {
+		// gmail.com saisi gmail.co (une suppression)
+		expect(levenshtein('jean@gmail.com', 'jean@gmail.co')).toBe(1);
+		// un point en trop dans l'identifiant
+		expect(levenshtein('jeandupont@e2e.test', 'jean.dupont@e2e.test')).toBe(1);
+		// deux emails sans rapport restent lointains
+		expect(levenshtein('jean@example.fr', 'marie@exemple.org')).toBeGreaterThan(2);
 	});
 });

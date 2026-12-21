@@ -22,7 +22,6 @@
 
 				<div class="space-y-3">
 					<a href="/login" class="btn-primary w-full">Se connecter</a>
-					<a href="/inscription" class="btn-outline w-full">S'inscrire à une séance</a>
 					<a href="/accueil" class="btn-outline w-full">Arrivée en permanence</a>
 				</div>
 			</div>

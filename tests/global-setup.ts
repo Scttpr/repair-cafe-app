@@ -4,7 +4,7 @@ import { createE2eAdmin, createE2eSession, cleanupE2eData, writeE2eAdminEmail } 
  * Setup global e2e : nettoie les restes de runs précédents, crée un
  * utilisateur admin éphémère à l'email unique de ce run (évite le rate
  * limiting du login entre runs rapprochés) et une séance repair future
- * jetable pour que le test public d'inscription soit autonome.
+ * jetable utilisée comme orientation par les tests d'accueil.
  */
 export default async function globalSetup() {
 	await cleanupE2eData();

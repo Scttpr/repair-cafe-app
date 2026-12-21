@@ -117,6 +117,20 @@
 			</div>
 		{:else}
 			<div class="rounded-lg bg-accent-50 border border-accent-200 px-4 py-3 text-sm text-accent-800">Aucune fiche membre existante pour cet email. La validation créera une nouvelle fiche après votre vérification.</div>
+			{#if data.possibleDuplicates.length > 0}
+				<div class="rounded-lg bg-accent-50 border border-accent-300 px-4 py-3 text-sm text-accent-800" role="alert">
+					<p class="font-bold">Fiches proches détectées — vérifiez qu'il ne s'agit pas d'un doublon avant de valider :</p>
+					<ul class="mt-2 list-disc pl-5 space-y-1">
+						{#each data.possibleDuplicates as duplicate}
+							<li>
+								<a class="font-bold underline" href="/admin/members/{duplicate.id}">{duplicate.firstname} {duplicate.lastname}</a>
+								{#if duplicate.email}<span> — {duplicate.email}</span>{/if}
+								<span class="text-accent-700">({duplicate.reason}{duplicate.deletedAt ? ', fiche archivée' : ''})</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{/if}
 		{/if}
 
 		{#if financeBlocked}

@@ -182,18 +182,32 @@ export const inscriptionSchema = z.object({
 export type InscriptionInput = z.input<typeof inscriptionSchema>;
 
 // ---------------------------------------------------------------------------
-// Accueil en permanence (formulaire public d'arrivée)
+// Accueil en permanence (parcours public d'arrivée en étapes)
 // ---------------------------------------------------------------------------
 
 const optionalAmount = (max: number) =>
 	z.coerce.number().positive('Montant invalide').max(max, 'Montant trop élevé').optional();
 
-/** Dépôt public : aucune écriture métier n'est effectuée à cette étape. */
+/**
+ * Étape 1 du parcours : l'email seul détermine le scénario suivi
+ * (nouveau visiteur / cotisation due / à jour). Réponse volontairement
+ * minimale côté serveur pour limiter l'énumération de membres.
+ */
+export const accueilLookupSchema = z.object({
+	email: z.string().min(1, 'Email requis').email('Email invalide')
+});
+
+/**
+ * Dépôt public final : aucune écriture métier n'est effectuée à cette étape.
+ * Prénom et nom ne sont exigés que si l'email est inconnu du fichier des
+ * membres — le service recopie l'identité depuis la fiche membre sinon
+ * (anti-usurpation : le formulaire ne peut jamais écraser une fiche connue).
+ */
 export const accueilSchema = z.object({
 	clientRequestId: z.string().uuid('Identifiant de demande invalide'),
-	firstname: z.string().min(1, 'Prénom requis').max(100),
-	lastname: z.string().min(1, 'Nom requis').max(100),
 	email: z.string().min(1, 'Email requis').email('Email invalide'),
+	firstname: z.string().min(1, 'Prénom requis').max(100).optional(),
+	lastname: z.string().min(1, 'Nom requis').max(100).optional(),
 	phoneMobile: z.string().max(20).optional(),
 	address: z.string().max(300).optional(),
 	zip: z.string().max(10).optional(),

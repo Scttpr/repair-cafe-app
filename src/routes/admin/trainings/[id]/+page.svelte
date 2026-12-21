@@ -235,16 +235,6 @@
 					<p class="text-sm text-primary/40">Tous les membres actifs sont déjà inscrits.</p>
 				{/if}
 			</form>{/if}
-
-			<div class="card p-5 bg-lavender-light">
-				<h3 class="font-black text-primary mb-2">Inscription publique</h3>
-				<p class="text-xs text-primary/60 mb-3">
-					Cette formation est ouverte aux inscriptions via le formulaire public (QR code).
-				</p>
-				<a href="/inscription?session={training.id}" class="btn-outline text-xs w-full" target="_blank">
-					Voir le formulaire public
-				</a>
-			</div>
 		</div>
 	</div>
 </div>

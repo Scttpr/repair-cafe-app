@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { e2eAdminEmail, pollMagicLinkToken } from './e2e-helpers';
+import { e2eAdminEmail, gotoHydrated, pollMagicLinkToken } from './e2e-helpers';
 
 /**
  * Parcours admin : protection des routes, connexion par magic link
@@ -17,7 +17,7 @@ test('connexion par magic link puis navigation admin', async ({ page }) => {
 	const email = e2eAdminEmail();
 
 	// Demande du magic link
-	await page.goto('/login');
+	await gotoHydrated(page, '/login');
 	await page.fill('input[name="email"]', email);
 	await page.click('button[type="submit"]');
 	await expect(page.getByRole('heading', { name: 'Vérifiez votre boîte mail' })).toBeVisible();
@@ -26,12 +26,12 @@ test('connexion par magic link puis navigation admin', async ({ page }) => {
 	const token = await pollMagicLinkToken(email);
 
 	// Validation du lien : session créée, redirection vers /admin
-	await page.goto(`/auth/verify?token=${token}`);
+	await gotoHydrated(page, `/auth/verify?token=${token}`);
 	await expect(page).toHaveURL(/\/admin/);
 	await expect(page.getByRole('heading', { name: 'Tableau de bord' })).toBeVisible();
 
 	// Navigation authentifiée : la liste des membres se charge
-	await page.goto('/admin/members');
+	await gotoHydrated(page, '/admin/members');
 	await expect(page).toHaveURL(/\/admin\/members/);
 	await expect(page.getByRole('heading', { name: 'Membres' })).toBeVisible();
 });

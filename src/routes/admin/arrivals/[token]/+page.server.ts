@@ -12,7 +12,7 @@ import {
 	rejectArrivalRequest,
 	validateArrivalRequest
 } from '$lib/server/services/accueil';
-import { findMemberByEmail, getMembershipEnd } from '$lib/server/services/members';
+import { findMemberByEmail, findPossibleDuplicates, getMembershipEnd } from '$lib/server/services/members';
 import { getSetting } from '$lib/server/services/settings';
 import { generateCerfaForDonation } from '$lib/server/cerfa';
 import { sendCerfaEmail } from '$lib/server/email';
@@ -44,6 +44,13 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
 	const canFinance = canManageFinances(locals.user!.role);
 	const matchedMember = request.status === 'pending' ? await findMemberByEmail(request.email) : null;
+	// Alerte anti-doublon : sans correspondance exacte, repère les fiches
+	// proches (coquille d'email, réinscription avec un autre email) pour que
+	// l'accueil vérifie avant de créer une nouvelle fiche.
+	const possibleDuplicates =
+		request.status === 'pending' && !matchedMember
+			? await findPossibleDuplicates(request.email, request.firstname, request.lastname)
+			: [];
 	const membershipEndsAt = matchedMember
 		? await getMembershipEnd(matchedMember.id, matchedMember.membershipEndsAt)
 		: null;
@@ -70,6 +77,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 					deletedAt: matchedMember.deletedAt
 				}
 			: null,
+		possibleDuplicates,
 		defaults,
 		defaultAmount,
 		canFinance,
