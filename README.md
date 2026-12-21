@@ -127,6 +127,25 @@ L'app est joignable sur `http://localhost:5173` (Caddy est désactivé en
 dev, l'URL est forcée à `http://localhost:5173`) ; PostgreSQL est exposé
 sur `localhost:5432` pour un accès psql local.
 
+### Script de développement local
+
+Pour éviter de retenir les commandes Compose :
+
+```bash
+./scripts/dev.sh up          # stack en arrière-plan + seed initial
+./scripts/dev.sh dev         # hot reload au premier plan (après up/seed initial)
+./scripts/dev.sh logs        # logs de l'app
+./scripts/dev.sh test        # check + Vitest dans Docker
+./scripts/dev.sh install-e2e # Chromium, une fois sur l'hôte
+./scripts/dev.sh test-e2e    # Playwright, stack déjà démarrée
+./scripts/dev.sh down        # arrêt sans supprimer les volumes
+```
+
+`./scripts/dev.sh help` affiche toutes les commandes. `test` crée une base
+temporaire, applique les migrations puis la supprime à la fin ; il ne touche
+ni à `repaircafe` ni à `repaircafe_test`. `test-e2e` nécessite Node.js 22 +
+npm sur l'hôte et une stack `up` ou `dev` déjà lancée.
+
 ### En développement (sans Docker)
 
 ```bash
