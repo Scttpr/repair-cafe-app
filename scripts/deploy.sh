@@ -16,6 +16,11 @@
 #
 # Usage : ./scripts/deploy.sh
 #
+# Options (variables d'environnement) :
+#   SKIP_BUILD=1    ne construit ni ne télécharge les images : elles sont
+#                   déjà sur l'hôte (scripts/deploy-remote.sh)
+#   DEPLOY_START=0  s'arrête après les migrations, sans démarrer l'app
+#
 # Le .env du projet est chargé automatiquement (APP_IMAGE, TOOLS_IMAGE...),
 # sans écraser les variables déjà présentes dans l'environnement.
 
@@ -49,18 +54,32 @@ if [ -f .env ]; then
 fi
 
 echo "==> 1/6 Base de données"
-docker compose up -d db
+# --wait : attend le healthcheck (pg_isready) ; au tout premier démarrage,
+# l'initialisation de PostgreSQL prend quelques secondes.
+docker compose up -d --wait db
 
 echo "==> 2/6 Sauvegarde avant déploiement"
 ./scripts/backup.sh
 
 echo "==> 3/6 Images"
-if [ -n "${APP_IMAGE:-}" ]; then
+if [ "${SKIP_BUILD:-0}" = "1" ]; then
+	# Images déjà chargées sur l'hôte (scripts/deploy-remote.sh les construit
+	# sur le poste de l'administrateur : petit VPS) : présence vérifiée.
+	for image in "${APP_IMAGE:-${IMAGE_NAME:-repair-cafe-app}:local}" "${TOOLS_IMAGE:-${IMAGE_NAME:-repair-cafe-app}:full}"; do
+		if ! docker image inspect "$image" >/dev/null 2>&1; then
+			echo "ERREUR : image $image absente (SKIP_BUILD=1)" >&2
+			exit 1
+		fi
+	done
+	echo "    images présentes, pas de build"
+elif [ -n "${APP_IMAGE:-}" ]; then
 	docker compose pull app caddy db
 else
 	docker compose build app
 fi
-if [ -n "${TOOLS_IMAGE:-}" ]; then
+if [ "${SKIP_BUILD:-0}" = "1" ]; then
+	: # images déjà vérifiées ci-dessus
+elif [ -n "${TOOLS_IMAGE:-}" ]; then
 	docker compose pull migrate
 else
 	docker compose build migrate
@@ -70,7 +89,13 @@ echo "==> 4/6 Migrations de schéma"
 docker compose run --rm migrate
 
 echo "==> 5/6 Services"
-docker compose up -d
+if [ "${DEPLOY_START:-1}" = "0" ]; then
+	# Configuration incomplète (SMTP, domaine) : base migrée, mais l'app et
+	# Caddy ne sont pas (re)démarrés.
+	echo "    DEPLOY_START=0 : services applicatifs non démarrés"
+else
+	docker compose up -d
+fi
 
 echo "==> 6/6 Ménage des images obsolètes"
 docker image prune -f

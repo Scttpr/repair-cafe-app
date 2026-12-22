@@ -9,6 +9,10 @@ et le projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- **Déploiement sans build sur le VPS** (`scripts/deploy-remote.sh`) : images
+  construites sur le poste admin depuis un tag, envoyées par SSH avec le code ;
+  `deploy.sh` accepte `SKIP_BUILD=1` et `DEPLOY_START=0` (base migrée, app non
+  démarrée tant que SMTP et domaine manquent)
 - **Instance locale** sur un poste de développement (section du README) :
   unités systemd utilisateur `deploy/user/` (démarrage et sauvegarde
   quotidienne avec rattrapage), variables `IMAGE_NAME`, `CADDY_BIND`,

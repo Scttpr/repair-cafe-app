@@ -522,8 +522,8 @@ Internet ──> Caddy (80/443, HTTPS automatique) ──> app:3000 ──> Post
 
 ```bash
 # Sur le VPS (Ubuntu/Debian avec Docker installé)
-sudo git clone https://github.com/scttpr/repair-app /opt/repair-cafe
-cd /opt/repair-cafe
+sudo git clone https://github.com/scttpr/repair-app /opt/repair-cafe/repair-cafe-app
+cd /opt/repair-cafe/repair-cafe-app
 sudo cp .env.example .env
 # Éditer .env : POSTGRES_PASSWORD, SMTP réel, DOMAIN, APP_URL=https://...
 sudo chmod 600 .env
@@ -546,7 +546,7 @@ obtenir le certificat que si le domaine répond sur les ports 80/443.
 ### Déploiement d'une nouvelle version
 
 ```bash
-cd /opt/repair-cafe
+cd /opt/repair-cafe/repair-cafe-app
 sudo git pull
 sudo ./scripts/deploy.sh
 ```
@@ -562,6 +562,25 @@ Variante « image pré-construite » : la CI GitHub Actions
 publie les images `app` et `tools` sur GHCR à chaque push sur `main`.
 Renseigner alors `APP_IMAGE` et `TOOLS_IMAGE` dans `.env` :
 `deploy.sh` télécharge les images au lieu de builder sur le VPS.
+
+Variante « petit VPS, sans build sur place » : un VPS à 1 vCPU / 2 Go ne
+tient pas le build Vite. `scripts/deploy-remote.sh`, lancé depuis le poste
+de l'administrateur, construit les images en local à partir d'une référence
+git (tag conseillé, sans passer par GitHub), les envoie par SSH avec le
+code, puis exécute `deploy.sh` sur le VPS (`SKIP_BUILD=1`) :
+
+```bash
+# Une fois sur le VPS : /opt/repair-cafe/repair-cafe-app/.env (600) avec
+# COMPOSE_PROJECT_NAME=repair-cafe, IMAGE_NAME=repair-cafe-prod,
+# POSTGRES_PASSWORD, DOMAIN, APP_URL, ADMIN_EMAIL, SMTP_*, BACKUP_DIR.
+SSH_KEY=~/.ssh/ma-cle ./scripts/deploy-remote.sh debian@<ip> <tag>
+```
+
+Tant que `SMTP_HOST`, `DOMAIN`, `APP_URL` (https) et `ADMIN_EMAIL` ne sont
+pas renseignés, le script s'arrête après les migrations (base prête, app non
+démarrée) ; ensuite il démarre l'app, lance le seed (non destructif) et
+active `repair-cafe.service`. L'ancien code reste dans
+`repair-cafe-app.prev` sur le VPS.
 
 ### Sauvegarde et restauration
 
