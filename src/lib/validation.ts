@@ -18,7 +18,6 @@ const repairCategorySchema = z.enum(REPAIR_CATEGORIES.map((c) => c.value) as [st
 // Membres
 // ---------------------------------------------------------------------------
 
-const civilitySchema = z.enum(['mr', 'mme', 'mlle']);
 const memberStatusSchema = z.enum(['active', 'draft', 'resigned']);
 const memberRoleSchema = z.enum(['member', 'volunteer', 'board']);
 
@@ -33,19 +32,14 @@ const isoDateSchema = z
 const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Heure invalide');
 
 export const memberSchema = z.object({
-	civility: civilitySchema.optional().nullable(),
 	firstname: z.string().min(1, 'Prénom requis').max(100),
 	lastname: z.string().min(1, 'Nom requis').max(100),
 	email: z.string().email('Email invalide').optional().nullable().or(z.literal('')),
 	phoneMobile: z.string().max(20).optional().nullable(),
-	phonePerso: z.string().max(20).optional().nullable(),
-	address: z.string().max(500).optional().nullable(),
-	zip: z.string().max(10).optional().nullable(),
 	town: z.string().max(100).optional().nullable(),
 	status: memberStatusSchema.default('draft'),
 	role: memberRoleSchema.default('member'),
-	consentEmail: z.boolean().default(false),
-	consentSms: z.boolean().default(false),
+	emailOptOut: z.boolean().default(false),
 	notes: z.string().max(2000).optional().nullable()
 });
 
@@ -198,14 +192,15 @@ export const accueilSchema = z.object({
 	firstname: z.string().min(1, 'Prénom requis').max(100).optional(),
 	lastname: z.string().min(1, 'Nom requis').max(100).optional(),
 	phoneMobile: z.string().max(20).optional(),
-	address: z.string().max(300).optional(),
-	zip: z.string().max(10).optional(),
 	town: z.string().max(100).optional(),
-	consentEmail: z.boolean().default(false),
 	cotisationAmount: optionalAmount(100000),
 	cotisationPaymentMethod: paymentMethodSchema.optional(),
 	donAmount: optionalAmount(1000000),
 	donPaymentMethod: paymentMethodSchema.optional(),
+	// Adresse demandée uniquement avec un don : elle ne sert qu'au reçu fiscal.
+	donAddress: z.string().max(300).optional(),
+	donZip: z.string().max(10).optional(),
+	donTown: z.string().max(100).optional(),
 	objectDescription: z.string().min(1, "Description de l'objet requise").max(300),
 	category: repairCategorySchema.optional(),
 	breakageDescription: z.string().max(1000).optional()
@@ -221,10 +216,7 @@ export const arrivalValidationSchema = z.object({
 	lastname: z.string().min(1, 'Nom requis').max(100),
 	email: z.string().email('Email invalide'),
 	phoneMobile: z.string().max(20).optional(),
-	address: z.string().max(300).optional(),
-	zip: z.string().max(10).optional(),
 	town: z.string().max(100).optional(),
-	consentEmail: z.boolean().default(false),
 	cotisationAmount: optionalAmount(100000),
 	cotisationPaymentMethod: paymentMethodSchema.optional(),
 	cotisationStartDate: isoDateSchema,
@@ -266,19 +258,14 @@ export function firstError(parsed: { success: false; error: z.ZodError }): strin
  */
 export function memberFormInput(formData: FormData) {
 	return {
-		civility: formData.get('civility')?.toString() || null,
 		firstname: formData.get('firstname')?.toString().trim() || '',
 		lastname: formData.get('lastname')?.toString().trim() || '',
 		email: formData.get('email')?.toString().trim().toLowerCase() || null,
 		phoneMobile: formData.get('phoneMobile')?.toString().trim() || null,
-		phonePerso: formData.get('phonePerso')?.toString().trim() || null,
-		address: formData.get('address')?.toString().trim() || null,
-		zip: formData.get('zip')?.toString().trim() || null,
 		town: formData.get('town')?.toString().trim() || null,
 		status: formData.get('status')?.toString() || 'draft',
 		role: formData.get('role')?.toString() || 'member',
-		consentEmail: formData.get('consentEmail') === 'on',
-		consentSms: formData.get('consentSms') === 'on',
+		emailOptOut: formData.get('emailOptOut') === 'on',
 		notes: formData.get('notes')?.toString().trim() || null
 	};
 }

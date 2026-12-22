@@ -19,7 +19,6 @@ import { sql } from 'drizzle-orm';
 // ---------------------------------------------------------------------------
 
 export const memberStatusEnum = pgEnum('member_status', ['active', 'draft', 'resigned']);
-export const civilityEnum = pgEnum('civility', ['mr', 'mme', 'mlle']);
 export const memberRoleEnum = pgEnum('member_role', ['member', 'volunteer', 'board']);
 export const repairResultEnum = pgEnum('repair_result', [
 	'repaired',
@@ -48,33 +47,25 @@ export const members = pgTable(
 		oldDolibarrId: integer('old_dolibarr_id').unique(),
 
 		// Identité
-		civility: civilityEnum('civility'),
 		firstname: text('firstname').notNull(),
 		lastname: text('lastname').notNull(),
 
-		// Contact
+		// Contact. L'adresse postale n'est pas conservée sur la fiche : elle ne
+		// sert qu'au reçu fiscal et vit dans le don (donations.donor_*).
 		email: text('email'),
 		phoneMobile: text('phone_mobile'),
-		phonePerso: text('phone_perso'),
-
-		// Adresse
-		address: text('address'),
-		zip: text('zip'),
 		town: text('town'),
-		countryCode: text('country_code').default('FR').notNull(),
 
 		// Adhésion
 		status: memberStatusEnum('status').default('draft').notNull(),
 		role: memberRoleEnum('role').default('member').notNull(),
 		membershipEndsAt: date('membership_ends_at'),
 
-		// Préférences
-		provenance: text('provenance'),
-		secteurGeo: text('secteur_geo'),
-		consentSms: boolean('consent_sms').default(false).notNull(),
-		consentEmail: boolean('consent_email').default(false).notNull(),
+		// Rappels d'adhésion : envoyés par défaut (relation d'adhésion), sauf
+		// refus exprimé par le membre.
+		emailOptOut: boolean('email_opt_out').default(false).notNull(),
 
-		// Notes libres (allergies, compétences, disponibilités...)
+		// Notes libres (compétences, disponibilités). Jamais de données de santé.
 		notes: text('notes'),
 
 		// Timestamps
@@ -377,10 +368,7 @@ export const arrivalRequests = pgTable(
 		lastname: text('lastname').notNull(),
 		email: text('email').notNull(),
 		phoneMobile: text('phone_mobile'),
-		address: text('address'),
-		zip: text('zip'),
 		town: text('town'),
-		consentEmail: boolean('consent_email').default(false).notNull(),
 
 		// Déclarations à confirmer par l'accueil, jamais des paiements à ce stade.
 		cotisationAmount: decimal('cotisation_amount', { precision: 10, scale: 2 }),

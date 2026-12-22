@@ -16,22 +16,15 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	const [member] = await db
 		.select({
 			id: schema.members.id,
-			civility: schema.members.civility,
 			firstname: schema.members.firstname,
 			lastname: schema.members.lastname,
 			email: schema.members.email,
 			phoneMobile: schema.members.phoneMobile,
-			phonePerso: schema.members.phonePerso,
-			address: schema.members.address,
-			zip: schema.members.zip,
 			town: schema.members.town,
 			status: schema.members.status,
 			role: schema.members.role,
 			membershipEndsAt: schema.members.membershipEndsAt,
-			consentEmail: schema.members.consentEmail,
-			consentSms: schema.members.consentSms,
-			provenance: schema.members.provenance,
-			secteurGeo: schema.members.secteurGeo,
+			emailOptOut: schema.members.emailOptOut,
 			notes: schema.members.notes,
 			createdAt: schema.members.createdAt,
 			deletedAt: schema.members.deletedAt

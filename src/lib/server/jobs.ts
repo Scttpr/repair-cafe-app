@@ -1,4 +1,4 @@
-import { and, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
+import { and, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
 import { db, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { expirePendingArrivalRequests } from '$lib/server/services/accueil';
@@ -16,6 +16,10 @@ export const JOBS_INTERVAL_MS = 60 * 60 * 1000;
 export const ARRIVAL_RETENTION_DAYS = 30;
 /** Conservation des magic links utilisés ou expirés. */
 export const MAGIC_LINK_RETENTION_DAYS = 1;
+/** Délai après archivage au-delà duquel une fiche membre est anonymisée (3 ans). */
+export const ARCHIVED_MEMBER_RETENTION_DAYS = 3 * 365;
+/** Nom porté par les fiches anonymisées (sert aussi à ne pas les retraiter). */
+export const ANONYMIZED_LASTNAME = 'ANONYMISÉ';
 /** Clé du verrou consultatif PostgreSQL garantissant une seule exécution à la fois. */
 export const JOBS_ADVISORY_LOCK_KEY = 481516;
 
@@ -57,6 +61,39 @@ export async function purgeMagicLinks(
 	return rows.length;
 }
 
+/**
+ * Anonymise les fiches archivées depuis plus de `ARCHIVED_MEMBER_RETENTION_DAYS`
+ * jours. La fiche est conservée (réparations, cotisations et présences restent
+ * comptées dans les statistiques) mais ne permet plus d'identifier la personne.
+ * Les dons gardent leur copie du donateur : obligation fiscale distincte.
+ */
+export async function anonymizeArchivedMembers(
+	database: DbOrTx = db,
+	now: Date = new Date()
+): Promise<number> {
+	const cutoff = new Date(now.getTime() - ARCHIVED_MEMBER_RETENTION_DAYS * DAY_MS);
+	const rows = await database
+		.update(schema.members)
+		.set({
+			firstname: 'Membre',
+			lastname: ANONYMIZED_LASTNAME,
+			email: null,
+			phoneMobile: null,
+			town: null,
+			notes: null,
+			emailOptOut: true,
+			updatedAt: now
+		})
+		.where(
+			and(
+				lt(schema.members.deletedAt, cutoff),
+				ne(schema.members.lastname, ANONYMIZED_LASTNAME)
+			)
+		)
+		.returning({ id: schema.members.id });
+	return rows.length;
+}
+
 /** Supprime les sessions de connexion expirées. */
 export async function purgeExpiredAuthSessions(
 	database: DbOrTx = db,
@@ -74,6 +111,7 @@ export interface JobsReport {
 	purgedArrivals: number;
 	purgedMagicLinks: number;
 	purgedSessions: number;
+	anonymizedMembers: number;
 }
 
 /**
@@ -93,13 +131,15 @@ export async function runScheduledJobs(database: typeof db = db): Promise<JobsRe
 			expiredArrivals: 0,
 			purgedArrivals: 0,
 			purgedMagicLinks: 0,
-			purgedSessions: 0
+			purgedSessions: 0,
+			anonymizedMembers: 0
 		};
 		const steps: Array<[keyof JobsReport, () => Promise<number>]> = [
 			['expiredArrivals', () => expirePendingArrivalRequests(database)],
 			['purgedArrivals', () => purgeClosedArrivalRequests(database)],
 			['purgedMagicLinks', () => purgeMagicLinks(database)],
-			['purgedSessions', () => purgeExpiredAuthSessions(database)]
+			['purgedSessions', () => purgeExpiredAuthSessions(database)],
+			['anonymizedMembers', () => anonymizeArchivedMembers(database)]
 		];
 		for (const [key, step] of steps) {
 			try {

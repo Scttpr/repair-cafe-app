@@ -47,8 +47,7 @@ function memberInput(overrides: Partial<MemberInput> = {}): MemberInput {
 		email: 'alice@example.fr',
 		status: 'active',
 		role: 'board',
-		consentEmail: false,
-		consentSms: false,
+		emailOptOut: false,
 		...overrides
 	};
 }

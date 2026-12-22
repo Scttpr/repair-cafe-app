@@ -9,6 +9,13 @@ et le projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- **Anonymisation des fiches archivées** depuis plus de 3 ans (tâche planifiée
+  `anonymizeArchivedMembers`) : la fiche reste pour les statistiques, sans
+  donnée identifiante ; les dons gardent leur copie fiscale du donateur
+- **Refus des rappels d'adhésion** (`members.email_opt_out`) : case « ne souhaite
+  pas recevoir les rappels » sur la fiche ; chaque rappel indique comment refuser
+  et répond à l'email de contact de l'association (`assoc_email`)
+
 - **Tests e2e étendus** (`tests/workflows.spec.ts`) : cotisation, don et reçu CERFA
   (PDF, annulation, duplication), séance (tables, bénévole), paramètres et
   comptes, accueil sans QR, journal d'audit, lien de connexion invalide ;
@@ -124,6 +131,18 @@ et le projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
   crée des doublons) ; unicité par index sur `lower(email)`
 
 ### Supprimé
+
+- **Minimisation des données personnelles** (migrations `0008`, `0009`) :
+  civilité, téléphone fixe, adresse et code postal, pays, provenance, secteur
+  géographique et consentements email/SMS retirés de la fiche membre ; adresse,
+  code postal et consentement retirés des demandes d'accueil. Les adresses
+  existantes sont d'abord recopiées dans les dons sans adresse dont le reçu
+  n'est pas émis ; un membre sans consentement email passe en refus des rappels
+  (aucun nouvel envoi)
+- **Parcours d'accueil simplifié** : l'étape « première visite » ne demande plus
+  que prénom, nom, téléphone et ville (optionnels hors nom) ; l'adresse n'est
+  demandée qu'avec un don, et reprise du dernier don pour un membre connu
+- Mention « allergies » des notes libres (donnée de santé)
 
 - Page publique `/inscription` (pré-inscription à une séance avec écriture
   immédiate) : route, liens (landing, fiche formation) et test e2e associés.

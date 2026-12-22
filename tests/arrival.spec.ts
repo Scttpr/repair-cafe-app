@@ -56,7 +56,9 @@ test('accueil QR : parcours à étapes d’un nouveau visiteur puis validation e
 	await page.getByRole('button', { name: 'Continuer' }).click();
 	await expect(page.getByRole('heading', { name: /Première visite/ })).toBeVisible();
 
-	// Étape 2 : coordonnées
+	// Étape 2 : coordonnées minimales, sans adresse ni case de consentement
+	await expect(page.locator('input#donAddress')).toHaveCount(0);
+	await expect(page.locator('input[type="checkbox"]')).toHaveCount(0);
 	await page.fill('input#firstname', 'E2E');
 	await page.fill('input#lastname', 'Arrivant');
 	await page.getByRole('button', { name: 'Continuer' }).click();
@@ -66,7 +68,10 @@ test('accueil QR : parcours à étapes d’un nouveau visiteur puis validation e
 	await expect(page.locator('input#cotisationAmount')).toHaveValue(expectedCotisation);
 	await expect(page.locator('input#donAmount')).toHaveValue(''); // facultatif, vide par défaut
 	await page.fill('input#cotisationAmount', '10');
+	await expect(page.locator('input#donAddress')).toHaveCount(0);
 	await page.fill('input#donAmount', '5');
+	// L'adresse n'est demandée qu'avec un don, pour le reçu fiscal.
+	await page.fill('input#donAddress', '1 rue des Tests');
 	await page.getByRole('button', { name: 'Continuer' }).click();
 
 	// Étape 4 : objet + soumission finale en une seule requête
@@ -85,12 +90,13 @@ test('accueil QR : parcours à étapes d’un nouveau visiteur puis validation e
 	// déclarations à confirmer, pas comme des paiements.
 	const [declared] = await withDb(
 		(sql) => sql`
-			select cotisation_amount, don_amount from arrival_requests
+			select cotisation_amount, don_amount, don_address from arrival_requests
 			where email = ${email} order by id desc limit 1
 		`
 	);
 	expect(declared.cotisation_amount).toBe('10.00');
 	expect(declared.don_amount).toBe('5.00');
+	expect(declared.don_address).toBe('1 rue des Tests');
 	const { token, requestId } = await arrivalToken(email);
 
 	// Admin propre à ce test : aucun ancien magic link ne peut être relu.
@@ -116,6 +122,7 @@ test('accueil QR : parcours à étapes d’un nouveau visiteur puis validation e
 	if (!orientation) throw new Error('Orientation e2e introuvable');
 	await gotoHydrated(page, `/admin/arrivals/${token}`);
 	await expect(page.getByRole('heading', { name: /Demande d'accueil #/ })).toBeVisible();
+	await expect(page.locator('input[name="donAddress"]')).toHaveValue('1 rue des Tests');
 	await page.selectOption('select[name="sessionId"]', String(orientation.session_id));
 	await page.selectOption('select[name="tableId"]', String(orientation.table_id));
 	await page.fill('input[name="cotisationAmount"]', '10');

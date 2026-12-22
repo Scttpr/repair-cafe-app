@@ -22,19 +22,14 @@ function normalizeEmail(email: string | null | undefined): string | null {
 /** Colonnes de la fiche écrites depuis le formulaire membre (création et édition). */
 function memberValues(input: MemberInput) {
 	return {
-		civility: input.civility || null,
 		firstname: input.firstname,
 		lastname: input.lastname.toUpperCase(),
 		email: normalizeEmail(input.email),
 		phoneMobile: input.phoneMobile ?? null,
-		phonePerso: input.phonePerso ?? null,
-		address: input.address ?? null,
-		zip: input.zip ?? null,
 		town: input.town ?? null,
 		status: input.status,
 		role: input.role,
-		consentEmail: input.consentEmail,
-		consentSms: input.consentSms,
+		emailOptOut: input.emailOptOut,
 		notes: input.notes ?? null,
 		validatedAt: input.status === 'active' ? new Date() : null
 	};

@@ -34,7 +34,6 @@ async function createMember(
 			lastname: 'DUPONT',
 			email,
 			status: 'active',
-			consentEmail: true,
 			...overrides
 		})
 		.returning();
@@ -100,12 +99,12 @@ describe('sendNotificationOnce', () => {
 });
 
 describe('relances de cotisation', () => {
-	it('sélectionne les expirations à 30 jours et passées de moins de 60 jours, avec le consentement et sans archive', async () => {
+	it('sélectionne les expirations à 30 jours et passées de moins de 60 jours, sauf refus et sans archive', async () => {
 		const soon = await createMember('soon@example.fr', { membershipEndsAt: '2026-06-25' });
 		await createMember('later@example.fr', { membershipEndsAt: '2026-07-25' });
-		await createMember('no-consent@example.fr', {
+		await createMember('opt-out@example.fr', {
 			membershipEndsAt: '2026-06-25',
-			consentEmail: false
+			emailOptOut: true
 		});
 		await createMember('archived@example.fr', {
 			membershipEndsAt: '2026-06-25',

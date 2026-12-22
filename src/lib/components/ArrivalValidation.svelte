@@ -152,13 +152,8 @@
 					<div><label for="lastname" class="label">Nom</label><input id="lastname" name="lastname" required class="input" value={field('lastname', request.lastname)} /></div>
 					<div><label for="email" class="label">Email</label><input type="email" id="email" name="email" required class="input" value={field('email', request.email)} /></div>
 					<div><label for="phoneMobile" class="label">Téléphone</label><input id="phoneMobile" name="phoneMobile" class="input" value={field('phoneMobile', request.phoneMobile)} /></div>
-				</div>
-				<div><label for="address" class="label">Adresse</label><input id="address" name="address" class="input" value={field('address', request.address)} /></div>
-				<div class="grid grid-cols-2 gap-4">
-					<div><label for="zip" class="label">Code postal</label><input id="zip" name="zip" class="input" value={field('zip', request.zip)} /></div>
 					<div><label for="town" class="label">Ville</label><input id="town" name="town" class="input" value={field('town', request.town)} /></div>
 				</div>
-				<label class="flex items-center gap-3"><input type="checkbox" name="consentEmail" checked={actionData.values ? field('consentEmail', '') === 'true' : request.consentEmail} class="w-4 h-4" /> Consentement aux emails confirmé</label>
 			</section>
 
 			<section class="card p-6 space-y-4">
@@ -174,8 +169,8 @@
 					<div><label for="donPaymentMethod" class="label">Moyen de paiement du don</label><select id="donPaymentMethod" name="donPaymentMethod" class="input" value={field('donPaymentMethod', request.donPaymentMethod ?? 'especes')}>{#each paymentMethods as method}<option value={method.value}>{method.label}</option>{/each}</select></div>
 				</div>
 				<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-					<div><label for="donAddress" class="label">Adresse du reçu</label><input id="donAddress" name="donAddress" class="input" value={field('donAddress', request.donAddress ?? request.address)} /></div>
-					<div><label for="donZip" class="label">CP</label><input id="donZip" name="donZip" class="input" value={field('donZip', request.donZip ?? request.zip)} /></div>
+					<div><label for="donAddress" class="label">Adresse du reçu</label><input id="donAddress" name="donAddress" class="input" value={field('donAddress', request.donAddress ?? '')} /></div>
+					<div><label for="donZip" class="label">CP</label><input id="donZip" name="donZip" class="input" value={field('donZip', request.donZip ?? '')} /></div>
 					<div><label for="donTown" class="label">Ville</label><input id="donTown" name="donTown" class="input" value={field('donTown', request.donTown ?? request.town)} /></div>
 				</div>
 			</section>

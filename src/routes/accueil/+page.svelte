@@ -49,10 +49,7 @@
 		firstname: fv('firstname'),
 		lastname: fv('lastname'),
 		phoneMobile: fv('phoneMobile'),
-		address: fv('address'),
 		town: fv('town'),
-		zip: fv('zip'),
-		consentEmail: actionData.values?.consentEmail === true,
 		// Pré-rempli avec le montant habituel si le scénario (repli sans JS)
 		// passe par l'étape cotisation.
 		cotisationAmount:
@@ -61,6 +58,10 @@
 		cotisationPaymentMethod: fv('cotisationPaymentMethod') || 'especes',
 		donAmount: fv('donAmount'),
 		donPaymentMethod: fv('donPaymentMethod') || 'especes',
+		// Adresse demandée seulement si un don est déclaré (reçu fiscal).
+		donAddress: fv('donAddress'),
+		donTown: fv('donTown'),
+		donZip: fv('donZip'),
 		objectDescription: fv('objectDescription'),
 		category: fv('category'),
 		breakageDescription: fv('breakageDescription')
@@ -144,6 +145,19 @@
 	<title>Accueil — {data.assocName}</title>
 	<meta name="description" content="Signalez votre arrivée en permanence, puis faites valider vos informations par l'accueil." />
 </svelte:head>
+
+<!-- Adresse du reçu fiscal : demandée uniquement quand un don est déclaré. -->
+{#snippet donorAddress()}
+	<fieldset class="space-y-4">
+		<legend class="label">Adresse pour le reçu fiscal</legend>
+		<div>
+			<label for="donAddress" class="label text-xs">Adresse</label>
+			<input id="donAddress" name="donAddress" maxlength="300" autocomplete="street-address" class="input" bind:value={fields.donAddress} />
+		</div>
+		<CityZipField bind:town={fields.donTown} bind:zip={fields.donZip} townName="donTown" zipName="donZip" idPrefix="donor" />
+		<p class="text-xs text-primary/40">Elle ne sert qu'à établir votre reçu fiscal.</p>
+	</fieldset>
+{/snippet}
 
 <div class="min-h-screen bg-lavender-light">
 	<header class="bg-primary text-white">
@@ -280,18 +294,10 @@
 						<label for="phoneMobile" class="label text-xs">Téléphone (optionnel)</label>
 						<input type="tel" id="phoneMobile" maxlength="20" autocomplete="tel" class="input" bind:value={fields.phoneMobile} />
 					</div>
-					<fieldset class="space-y-4">
-						<legend class="label">Adresse (utile uniquement pour un reçu fiscal)</legend>
-						<div>
-							<label for="address" class="label text-xs">Adresse</label>
-							<input id="address" maxlength="300" autocomplete="street-address" class="input" bind:value={fields.address} />
-						</div>
-						<CityZipField bind:town={fields.town} bind:zip={fields.zip} idPrefix="identity" />
-					</fieldset>
-					<label class="flex items-start gap-3 cursor-pointer">
-						<input type="checkbox" bind:checked={fields.consentEmail} class="w-4 h-4 mt-1 rounded border-lavender text-primary" />
-						<span class="text-sm text-primary/70">J'accepte de recevoir les communications de l'association. Ce choix pourra être vérifié et modifié par l'accueil.</span>
-					</label>
+					<div>
+						<label for="town" class="label text-xs">Ville (optionnel)</label>
+						<input id="town" maxlength="100" autocomplete="address-level2" class="input" bind:value={fields.town} />
+					</div>
 					<div class="flex gap-3">
 						<button type="button" class="btn-outline" onclick={goBack}>Retour</button>
 						<button type="button" class="btn-primary flex-1" onclick={continueFromInscription}>Continuer</button>
@@ -344,6 +350,7 @@
 							</select>
 						</div>
 					</div>
+					{#if fields.donAmount}{@render donorAddress()}{/if}
 					<p class="text-xs text-primary/40">
 						Facultatif : un don en complément de la cotisation ouvre droit à un reçu fiscal, établi par l'accueil.
 					</p>
@@ -382,15 +389,17 @@
 					<input type="hidden" name="firstname" value={fields.firstname} />
 					<input type="hidden" name="lastname" value={fields.lastname} />
 					<input type="hidden" name="phoneMobile" value={fields.phoneMobile} />
-					<input type="hidden" name="address" value={fields.address} />
 					<input type="hidden" name="town" value={fields.town} />
-					<input type="hidden" name="zip" value={fields.zip} />
-					{#if fields.consentEmail}<input type="hidden" name="consentEmail" value="on" />{/if}
 					<input type="hidden" name="cotisationAmount" value={fields.cotisationAmount} />
 					<input type="hidden" name="cotisationPaymentMethod" value={fields.cotisationPaymentMethod} />
 					{#if branch !== 'known_ok'}
 						<input type="hidden" name="donAmount" value={fields.donAmount} />
 						<input type="hidden" name="donPaymentMethod" value={fields.donPaymentMethod} />
+						{#if fields.donAmount}
+							<input type="hidden" name="donAddress" value={fields.donAddress} />
+							<input type="hidden" name="donTown" value={fields.donTown} />
+							<input type="hidden" name="donZip" value={fields.donZip} />
+						{/if}
 					{/if}
 
 					<div>
@@ -441,6 +450,12 @@
 									</select>
 								</div>
 							</div>
+							{#if fields.donAmount}
+								{@render donorAddress()}
+								<p class="text-xs text-primary/40">
+									Déjà donateur ? Laissez l'adresse vide : l'accueil reprendra celle de votre dernier reçu.
+								</p>
+							{/if}
 							<p class="text-xs text-primary/40">
 								Facultatif : un don ouvre droit à un reçu fiscal, établi par l'accueil après encaissement.
 							</p>

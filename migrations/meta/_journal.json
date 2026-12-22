@@ -57,6 +57,20 @@
       "when": 1797929538993,
       "tag": "0007_annulation_recus_fiscaux",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797935874622,
+      "tag": "0008_optout_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797935884902,
+      "tag": "0009_minimisation_donnees_personnes",
+      "breakpoints": true
     }
   ]
 }

@@ -44,12 +44,18 @@ export async function sendMagicLinkEmail(
 
 export async function sendMembershipReminderEmail(
 	email: string,
-	data: Omit<MembershipReminderEmailData, 'assocName'>
+	data: Omit<MembershipReminderEmailData, 'assocName' | 'contactEmail'>
 ): Promise<void> {
 	const settings = await getAssocSettings();
-	const rendered = renderMembershipReminderEmail({ ...data, assocName: settings.name });
+	const rendered = renderMembershipReminderEmail({
+		...data,
+		assocName: settings.name,
+		contactEmail: settings.email || undefined
+	});
 	await transporter.sendMail({
 		from: { name: settings.name, address: SMTP_FROM },
+		// Les réponses (dont les demandes de refus) arrivent à l'association.
+		replyTo: settings.email || undefined,
 		to: email,
 		subject: rendered.subject,
 		text: rendered.text,

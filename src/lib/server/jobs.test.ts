@@ -18,7 +18,10 @@ vi.mock('$lib/server/logger', () => ({
 }));
 
 import {
+	ANONYMIZED_LASTNAME,
+	ARCHIVED_MEMBER_RETENTION_DAYS,
 	ARRIVAL_RETENTION_DAYS,
+	anonymizeArchivedMembers,
 	JOBS_ADVISORY_LOCK_KEY,
 	MAGIC_LINK_RETENTION_DAYS,
 	purgeClosedArrivalRequests,
@@ -126,6 +129,49 @@ describe('purgeExpiredAuthSessions', () => {
 	});
 });
 
+describe('anonymizeArchivedMembers', () => {
+	it('anonymise les fiches archivées depuis plus de 3 ans, une seule fois', async () => {
+		const values = (email: string, deletedAt: Date | null) => ({
+			firstname: 'Jean',
+			lastname: 'DUPONT',
+			email,
+			phoneMobile: '0612345678',
+			town: 'Lyon',
+			notes: 'Bricoleur',
+			deletedAt
+		});
+		const [old] = await testDb
+			.insert(schema.members)
+			.values(values('old@example.fr', daysAgo(ARCHIVED_MEMBER_RETENTION_DAYS + 1)))
+			.returning();
+		const [recent] = await testDb
+			.insert(schema.members)
+			.values(values('recent@example.fr', daysAgo(ARCHIVED_MEMBER_RETENTION_DAYS - 1)))
+			.returning();
+		const [active] = await testDb
+			.insert(schema.members)
+			.values(values('active@example.fr', null))
+			.returning();
+
+		expect(await anonymizeArchivedMembers(testDb)).toBe(1);
+		expect(await anonymizeArchivedMembers(testDb)).toBe(0);
+
+		const rows = new Map(
+			(await testDb.select().from(schema.members)).map((m) => [m.id, m])
+		);
+		expect(rows.get(old.id)).toMatchObject({
+			lastname: ANONYMIZED_LASTNAME,
+			email: null,
+			phoneMobile: null,
+			town: null,
+			notes: null,
+			emailOptOut: true
+		});
+		expect(rows.get(recent.id)?.email).toBe('recent@example.fr');
+		expect(rows.get(active.id)?.email).toBe('active@example.fr');
+	});
+});
+
 describe('runScheduledJobs', () => {
 	it('expire les demandes échues et purge, en rapportant des compteurs', async () => {
 		const stale = await insertArrival('pending', new Date());
@@ -141,7 +187,8 @@ describe('runScheduledJobs', () => {
 			expiredArrivals: 1,
 			purgedArrivals: 1,
 			purgedMagicLinks: 0,
-			purgedSessions: 0
+			purgedSessions: 0,
+			anonymizedMembers: 0
 		});
 		const [row] = await testDb.select().from(schema.arrivalRequests);
 		expect(row.status).toBe('expired');

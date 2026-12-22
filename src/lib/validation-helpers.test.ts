@@ -39,24 +39,22 @@ describe('memberFormInput', () => {
 			lastname: 'Dupont',
 			email: '',
 			phoneMobile: '',
-			address: ''
+			town: ''
 		});
 		const input = memberFormInput(fd);
 		expect(input.email).toBeNull();
 		expect(input.phoneMobile).toBeNull();
-		expect(input.address).toBeNull();
+		expect(input.town).toBeNull();
 	});
 
-	it('convertit les checkboxes en booléens', () => {
+	it('convertit la checkbox de refus en booléen', () => {
 		const fd = makeFormData({
 			firstname: 'Jean',
 			lastname: 'Dupont',
-			consentEmail: 'on',
-			consentSms: 'on'
+			emailOptOut: 'on'
 		});
 		const input = memberFormInput(fd);
-		expect(input.consentEmail).toBe(true);
-		expect(input.consentSms).toBe(true);
+		expect(input.emailOptOut).toBe(true);
 	});
 
 	it('checkbox absente = false', () => {
@@ -65,8 +63,7 @@ describe('memberFormInput', () => {
 			lastname: 'Dupont'
 		});
 		const input = memberFormInput(fd);
-		expect(input.consentEmail).toBe(false);
-		expect(input.consentSms).toBe(false);
+		expect(input.emailOptOut).toBe(false);
 	});
 
 	it('applique les valeurs par défaut pour status et role', () => {
@@ -91,14 +88,16 @@ describe('memberFormInput', () => {
 		expect(input.role).toBe('volunteer');
 	});
 
-	it('gère civility vide → null', () => {
+	it('ignore les champs supprimés (civilité, adresse)', () => {
 		const fd = makeFormData({
 			firstname: 'Jean',
 			lastname: 'Dupont',
-			civility: ''
+			civility: 'mr',
+			address: '12 rue des lilas'
 		});
 		const input = memberFormInput(fd);
-		expect(input.civility).toBeNull();
+		expect(input).not.toHaveProperty('civility');
+		expect(input).not.toHaveProperty('address');
 	});
 
 	it('le résultat est validable par memberSchema', () => {
@@ -121,9 +120,7 @@ describe('firstError', () => {
 			firstname: '',
 			lastname: 'Dupont',
 			status: 'draft',
-			role: 'member',
-			consentEmail: false,
-			consentSms: false
+			role: 'member'
 		});
 		expect(parsed.success).toBe(false);
 		if (!parsed.success) {
@@ -194,8 +191,7 @@ describe('memberSchema — edge cases supplémentaires', () => {
 		lastname: 'Dupont',
 		status: 'draft',
 		role: 'member',
-		consentEmail: false,
-		consentSms: false
+		emailOptOut: false
 	};
 
 	it('rejette un prénom trop long (>100)', () => {
@@ -212,14 +208,14 @@ describe('memberSchema — edge cases supplémentaires', () => {
 		expect(memberSchema.safeParse({ ...valid, notes: 'N'.repeat(2001) }).success).toBe(false);
 	});
 
-	it('accepte toutes les civilités valides', () => {
-		for (const civ of ['mr', 'mme', 'mlle']) {
-			expect(memberSchema.safeParse({ ...valid, civility: civ }).success).toBe(true);
+	it('ne conserve pas les champs supprimés (civilité, adresse)', () => {
+		const parsed = memberSchema.safeParse({ ...valid, civility: 'mr', address: '1 rue X', zip: '69000' });
+		expect(parsed.success).toBe(true);
+		if (parsed.success) {
+			expect(parsed.data).not.toHaveProperty('civility');
+			expect(parsed.data).not.toHaveProperty('address');
+			expect(parsed.data).not.toHaveProperty('zip');
 		}
-	});
-
-	it('rejette une civilité inconnue', () => {
-		expect(memberSchema.safeParse({ ...valid, civility: 'mx' }).success).toBe(false);
 	});
 
 	it('accepte tous les statuts métier', () => {

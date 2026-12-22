@@ -91,7 +91,7 @@ export async function findMembershipReminderRecipients(
 			and(
 				eq(schema.members.status, 'active'),
 				isNull(schema.members.deletedAt),
-				eq(schema.members.consentEmail, true),
+				eq(schema.members.emailOptOut, false),
 				isNotNull(schema.members.email)
 			)
 		)

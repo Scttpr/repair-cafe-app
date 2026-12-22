@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
@@ -146,4 +146,43 @@ export async function getDonationYearStats(database: DbOrTx = db): Promise<Donat
 		total: parseFloat(r.total),
 		withCerfa: r.withCerfa
 	}));
+}
+
+/**
+ * Membres proposables comme donateurs (non archivés), avec l'adresse de leur
+ * dernier don pour pré-remplir le formulaire : la fiche membre ne conserve
+ * pas d'adresse postale, seul le don (reçu fiscal) en porte une.
+ */
+export async function listDonorMembers(database: DbOrTx = db) {
+	const lastAddress = database
+		.selectDistinctOn([schema.donations.memberId], {
+			memberId: schema.donations.memberId,
+			address: schema.donations.donorAddress,
+			zip: schema.donations.donorZip,
+			town: schema.donations.donorTown
+		})
+		.from(schema.donations)
+		.where(and(isNotNull(schema.donations.memberId), isNotNull(schema.donations.donorAddress)))
+		.orderBy(
+			schema.donations.memberId,
+			desc(schema.donations.donationDate),
+			desc(schema.donations.id)
+		)
+		.as('last_address');
+
+	return database
+		.select({
+			id: schema.members.id,
+			firstname: schema.members.firstname,
+			lastname: schema.members.lastname,
+			email: schema.members.email,
+			address: lastAddress.address,
+			zip: lastAddress.zip,
+			town: sql<string | null>`coalesce(${lastAddress.town}, ${schema.members.town})`,
+			status: schema.members.status
+		})
+		.from(schema.members)
+		.leftJoin(lastAddress, eq(lastAddress.memberId, schema.members.id))
+		.where(isNull(schema.members.deletedAt))
+		.orderBy(asc(schema.members.lastname), asc(schema.members.firstname));
 }

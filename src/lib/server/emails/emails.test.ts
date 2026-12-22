@@ -202,4 +202,19 @@ describe('templates de notification', () => {
 		expect(expired.html).not.toContain('<i>Café</i>');
 		expect(expired.html).toContain('&lt;i&gt;Café&lt;/i&gt;');
 	});
+
+	it('indique toujours comment refuser les rappels', () => {
+		const base = {
+			firstname: 'Jean',
+			membershipEndsAt: '2026-06-20',
+			today: '2026-06-15',
+			assocName: 'Repair Café'
+		};
+		const withContact = renderMembershipReminderEmail({ ...base, contactEmail: 'contact@asso.fr' });
+		expect(withContact.text).toContain('ne souhaitez plus recevoir ces rappels');
+		expect(withContact.text).toContain('contact@asso.fr');
+		expect(withContact.html).toContain('contact@asso.fr');
+		const withoutContact = renderMembershipReminderEmail(base);
+		expect(withoutContact.text).toContain('Signalez-le simplement à l’accueil');
+	});
 });

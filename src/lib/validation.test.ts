@@ -24,8 +24,7 @@ describe('memberSchema', () => {
 			lastname: 'Biyaz',
 			status: 'active',
 			role: 'member',
-			consentEmail: true,
-			consentSms: false
+			emailOptOut: true
 		});
 		expect(parsed.success).toBe(true);
 	});
@@ -36,8 +35,7 @@ describe('memberSchema', () => {
 			lastname: 'Biyaz',
 			status: 'draft',
 			role: 'member',
-			consentEmail: false,
-			consentSms: false
+			emailOptOut: false
 		});
 		expect(parsed.success).toBe(false);
 		if (!parsed.success) {
@@ -52,8 +50,7 @@ describe('memberSchema', () => {
 			email: 'pas-un-email',
 			status: 'draft',
 			role: 'member',
-			consentEmail: false,
-			consentSms: false
+			emailOptOut: false
 		});
 		expect(parsed.success).toBe(false);
 	});
@@ -65,8 +62,7 @@ describe('memberSchema', () => {
 			email: '',
 			status: 'draft',
 			role: 'member',
-			consentEmail: false,
-			consentSms: false
+			emailOptOut: false
 		});
 		expect(parsed.success).toBe(true);
 	});
@@ -77,8 +73,7 @@ describe('memberSchema', () => {
 			lastname: 'Dupont',
 			status: 'banished',
 			role: 'member',
-			consentEmail: false,
-			consentSms: false
+			emailOptOut: false
 		});
 		expect(parsed.success).toBe(false);
 	});
@@ -258,22 +253,19 @@ describe('accueilSchema', () => {
 	it('accepte un dépôt public minimal', () => {
 		const parsed = accueilSchema.safeParse(valid);
 		expect(parsed.success).toBe(true);
-		if (parsed.success) {
-			expect(parsed.data.consentEmail).toBe(false); // défaut
-		}
 	});
 
 	it('accepte un dépôt complet (cotisation + don déclarés)', () => {
 		const parsed = accueilSchema.safeParse({
 			...valid,
-			address: '1 rue de la Paix',
-			zip: '69000',
 			town: 'Lyon',
-			consentEmail: true,
 			cotisationAmount: '10',
 			cotisationPaymentMethod: 'especes',
 			donAmount: '5',
-			donPaymentMethod: 'carte'
+			donPaymentMethod: 'carte',
+			donAddress: '1 rue de la Paix',
+			donZip: '69000',
+			donTown: 'Lyon'
 		});
 		expect(parsed.success).toBe(true);
 		if (parsed.success) {
@@ -333,7 +325,6 @@ describe('arrivalValidationSchema', () => {
 		if (parsed.success) {
 			expect(parsed.data.sessionId).toBe(3);
 			expect(parsed.data.tableId).toBe(7);
-			expect(parsed.data.consentEmail).toBe(false); // défaut
 		}
 	});
 

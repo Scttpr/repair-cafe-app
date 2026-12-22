@@ -89,6 +89,26 @@ function fixture(): DolibarrImportData {
 }
 
 describe('importDolibarrData', () => {
+	it('ne reprend que les données utiles et convertit le consentement en refus', async () => {
+		const data: DolibarrImportData = {
+			members: [
+				member(1, { phone_perso: '0478000000', consent_email: true }),
+				member(2, { phone_mobile: '0612345678', phone_perso: '0478000000', consent_email: false })
+			],
+			memberships: [],
+			repairs: []
+		};
+		await testDb.transaction((tx) => importDolibarrData(data, tx));
+		const rows = await testDb.select().from(schema.members).orderBy(schema.members.oldDolibarrId);
+		expect(rows.map((r) => [r.phoneMobile, r.town, r.emailOptOut])).toEqual([
+			['0478000000', 'Lyon', false],
+			['0612345678', 'Lyon', true]
+		]);
+		// Civilité, adresse, provenance… ne sont plus stockées.
+		expect(rows[0]).not.toHaveProperty('civility');
+		expect(rows[0]).not.toHaveProperty('address');
+	});
+
 	it('rejoue le même import sans doublon et avec des compteurs exacts', async () => {
 		const data = fixture();
 		const first = await testDb.transaction((tx) => importDolibarrData(data, tx));

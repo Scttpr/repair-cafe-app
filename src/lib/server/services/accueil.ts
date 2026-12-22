@@ -18,6 +18,28 @@ const ARRIVAL_TTL_MS = 24 * 60 * 60 * 1000;
 const RECENT_ARRIVALS_DAYS = 7;
 
 /**
+ * Adresse du dernier don d'un membre : la fiche membre ne conserve pas
+ * d'adresse postale, seul le don (reçu fiscal) en porte une.
+ */
+async function findLastDonorAddress(
+	memberId: number,
+	database: DbOrTx
+): Promise<{ address: string; zip: string; town: string } | null> {
+	const [last] = await database
+		.select({
+			address: schema.donations.donorAddress,
+			zip: schema.donations.donorZip,
+			town: schema.donations.donorTown
+		})
+		.from(schema.donations)
+		.where(eq(schema.donations.memberId, memberId))
+		.orderBy(desc(schema.donations.donationDate), desc(schema.donations.id))
+		.limit(1);
+	if (!last?.address || !last.zip || !last.town) return null;
+	return { address: last.address, zip: last.zip, town: last.town };
+}
+
+/**
  * Désigne une demande d'accueil : par token (QR scanné, jamais stocké en clair)
  * ou par identifiant (liste admin). Une chaîne seule est un token.
  */
@@ -65,7 +87,7 @@ export async function lookupArrivalEmail(
  * donation, réparation ou présence n'est créée avant la validation authentifiée.
  *
  * Identité : lorsque l'email correspond à une fiche membre, celle-ci fait foi
- * (prénom, nom, coordonnées et consentement recopiés) et toute identité déclarée
+ * (prénom, nom et coordonnées recopiés) et toute identité déclarée
  * dans le formulaire est ignorée — un visiteur ne peut pas usurper une fiche
  * connue. Pour un email inconnu, prénom et nom sont exigés.
  */
@@ -102,20 +124,14 @@ export async function createArrivalRequest(
 				firstname: string;
 				lastname: string;
 				phoneMobile: string | null;
-				address: string | null;
-				zip: string | null;
 				town: string | null;
-				consentEmail: boolean;
 			};
 			if (member) {
 				identity = {
 					firstname: member.firstname,
 					lastname: member.lastname,
 					phoneMobile: member.phoneMobile,
-					address: member.address,
-					zip: member.zip,
-					town: member.town,
-					consentEmail: member.consentEmail
+					town: member.town
 				};
 			} else {
 				if (!data.firstname || !data.lastname) {
@@ -125,10 +141,19 @@ export async function createArrivalRequest(
 					firstname: data.firstname,
 					lastname: data.lastname,
 					phoneMobile: data.phoneMobile ?? null,
-					address: data.address ?? null,
-					zip: data.zip ?? null,
-					town: data.town ?? null,
-					consentEmail: data.consentEmail ?? false
+					town: data.town ?? null
+				};
+			}
+
+			// Adresse du reçu fiscal : uniquement avec un don. Pour un membre connu
+			// qui ne la ressaisit pas, on reprend celle de son dernier don.
+			let donorAddress: { donAddress: string; donZip: string; donTown: string } | null = null;
+			if (data.donAmount) {
+				const previous = member ? await findLastDonorAddress(member.id, tx) : null;
+				donorAddress = {
+					donAddress: data.donAddress || previous?.address || '',
+					donZip: data.donZip || previous?.zip || '',
+					donTown: data.donTown || previous?.town || ''
 				};
 			}
 
@@ -155,6 +180,9 @@ export async function createArrivalRequest(
 						: null,
 					donAmount: data.donAmount?.toString() ?? null,
 					donPaymentMethod: data.donAmount ? (data.donPaymentMethod ?? null) : null,
+					donAddress: donorAddress?.donAddress || null,
+					donZip: donorAddress?.donZip || null,
+					donTown: donorAddress?.donTown || null,
 					objectDescription: data.objectDescription,
 					category: data.category ?? null,
 					breakageDescription: data.breakageDescription ?? null,
@@ -280,10 +308,7 @@ export function presentArrivalRequest(request: typeof schema.arrivalRequests.$in
 		lastname: request.lastname,
 		email: request.email,
 		phoneMobile: request.phoneMobile,
-		address: request.address,
-		zip: request.zip,
 		town: request.town,
-		consentEmail: request.consentEmail,
 		objectDescription: request.objectDescription,
 		category: request.category,
 		breakageDescription: request.breakageDescription,
@@ -420,10 +445,7 @@ export async function validateArrivalRequest(
 						lastname: input.lastname.toUpperCase(),
 						email: inputEmail,
 						phoneMobile: input.phoneMobile ?? null,
-						address: input.address ?? null,
-						zip: input.zip ?? null,
 						town: input.town ?? null,
-						consentEmail: input.consentEmail,
 						validatedAt: new Date(),
 						deletedAt: null,
 						updatedAt: new Date()
@@ -437,10 +459,7 @@ export async function validateArrivalRequest(
 						lastname: input.lastname.toUpperCase(),
 						email: inputEmail,
 						phoneMobile: input.phoneMobile ?? null,
-						address: input.address ?? null,
-						zip: input.zip ?? null,
 						town: input.town ?? null,
-						consentEmail: input.consentEmail,
 						status: 'draft',
 						validatedAt: new Date(),
 						notes: "Fiche validée via le scan QR de l'accueil"
@@ -481,9 +500,9 @@ export async function validateArrivalRequest(
 
 			let donationId: number | null = null;
 			if (input.donAmount) {
-				const donorAddress = input.donAddress ?? input.address ?? existing?.address ?? '';
-				const donorZip = input.donZip ?? input.zip ?? existing?.zip ?? '';
-				const donorTown = input.donTown ?? input.town ?? existing?.town ?? '';
+				const donorAddress = input.donAddress ?? '';
+				const donorZip = input.donZip ?? '';
+				const donorTown = input.donTown ?? '';
 				if (!donorAddress || !donorZip || !donorTown) {
 					throw new BusinessRuleError(
 						'Adresse complète requise avant de générer le reçu fiscal du don',

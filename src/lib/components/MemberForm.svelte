@@ -38,8 +38,6 @@
 	let lastname = $state(member?.lastname ?? fv('lastname'));
 	// svelte-ignore state_referenced_locally
 	let email = $state(member?.email ?? fv('email'));
-	// svelte-ignore state_referenced_locally
-	let civility = $state(member?.civility ?? fv('civility'));
 </script>
 
 <svelte:head>
@@ -72,16 +70,7 @@
 		<section class="card p-6 space-y-4">
 			<h2 class="text-xl font-black text-primary">Identité</h2>
 
-			<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-				<div>
-					<label for="civility" class="label">Civilité</label>
-					<select id="civility" name="civility" bind:value={civility} class="input">
-						<option value="">—</option>
-						<option value="mr">M.</option>
-						<option value="mme">Mme</option>
-						<option value="mlle">Mlle</option>
-					</select>
-				</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
 				<div>
 					<label for="firstname" class="label">Prénom <span class="text-red-500">*</span></label>
 					<input
@@ -138,40 +127,7 @@
 						placeholder="06 12 34 56 78"
 					/>
 				</div>
-			</div>
-		</section>
-
-		<!-- Adresse -->
-		<section class="card p-6 space-y-4">
-			<h2 class="text-xl font-black text-primary">Adresse</h2>
-
-			<div>
-				<label for="address" class="label">Adresse</label>
-				<textarea
-					id="address"
-					name="address"
-					rows="2"
-					class="input"
-					autocomplete="street-address"
-					placeholder="12 rue des lilas"
-					value={member?.address ?? fv('address')}
-				></textarea>
-			</div>
-
-			<div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
 				<div>
-					<label for="zip" class="label">Code postal</label>
-					<input
-						type="text"
-						id="zip"
-						name="zip"
-						value={member?.zip ?? fv('zip')}
-						class="input"
-						autocomplete="postal-code"
-						placeholder="69000"
-					/>
-				</div>
-				<div class="col-span-2 sm:col-span-1">
 					<label for="town" class="label">Ville</label>
 					<input
 						type="text"
@@ -221,39 +177,27 @@
 					</p>
 				</div>
 			</div>
-		</section>
 
-		<!-- Consentements -->
-		<section class="card p-6 space-y-4">
-			<h2 class="text-xl font-black text-primary">Consentements (RGPD)</h2>
-
-			<div class="space-y-3">
-				<label class="flex items-center gap-3 cursor-pointer">
-					<input
-						type="checkbox"
-						name="consentEmail"
-						checked={member?.consentEmail ?? fb('consentEmail')}
-						class="w-4 h-4 rounded border-lavender text-primary focus:ring-primary"
-					/>
-					<span class="text-sm text-primary">Accepte de recevoir des emails de l'association</span>
-				</label>
-				<label class="flex items-center gap-3 cursor-pointer">
-					<input
-						type="checkbox"
-						name="consentSms"
-						checked={member?.consentSms ?? fb('consentSms')}
-						class="w-4 h-4 rounded border-lavender text-primary focus:ring-primary"
-					/>
-					<span class="text-sm text-primary">Accepte de recevoir des SMS de l'association</span>
-				</label>
-			</div>
+			<label class="flex items-start gap-3 cursor-pointer">
+				<input
+					type="checkbox"
+					name="emailOptOut"
+					checked={member?.emailOptOut ?? fb('emailOptOut')}
+					class="w-4 h-4 mt-0.5 rounded border-lavender text-primary focus:ring-primary"
+				/>
+				<span class="text-sm text-primary">
+					Ne souhaite pas recevoir les rappels de fin d'adhésion par email
+					<span class="block text-xs text-primary/50">À cocher sur simple demande du membre.</span>
+				</span>
+			</label>
 		</section>
 
 		<!-- Notes -->
 		<section class="card p-6 space-y-4">
 			<h2 class="text-xl font-black text-primary">Notes</h2>
 			<div>
-				<label for="notes" class="label">Notes libres (compétences, disponibilités, allergies...)</label>
+				<label for="notes" class="label">Notes libres (compétences, disponibilités)</label>
+				<p class="text-xs text-primary/50 mb-1">Pas de données de santé (allergies, handicap…) ni d'opinions.</p>
 				<textarea
 					id="notes"
 					name="notes"

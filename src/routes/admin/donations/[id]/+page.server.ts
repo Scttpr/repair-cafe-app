@@ -1,11 +1,11 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { asc, eq, isNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { assertAuthorized, authorize } from '$lib/server/guards';
 import { donationSchema } from '$lib/validation';
 import { cancelCerfaForDonation } from '$lib/server/cerfa';
-import { deleteDonation, updateDonation } from '$lib/server/services/donations';
+import { deleteDonation, listDonorMembers, updateDonation } from '$lib/server/services/donations';
 import { BusinessRuleError } from '$lib/server/services/errors';
 import { formatCerfaRef } from '$lib/format';
 import type { CerfaData } from '$lib/server/cerfa';
@@ -31,20 +31,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	// Le formulaire d'édition n'existe que tant qu'aucun reçu n'est émis.
 	const members =
 		donation.cerfaNumber === null
-			? await db
-					.select({
-						id: schema.members.id,
-						firstname: schema.members.firstname,
-						lastname: schema.members.lastname,
-						email: schema.members.email,
-						address: schema.members.address,
-						zip: schema.members.zip,
-						town: schema.members.town,
-						status: schema.members.status
-					})
-					.from(schema.members)
-					.where(isNull(schema.members.deletedAt))
-					.orderBy(asc(schema.members.lastname), asc(schema.members.firstname))
+			? await listDonorMembers()
 			: [];
 
 	// Référence du reçu : préfixe figé dans le snapshot à l'émission.

@@ -24,8 +24,6 @@
 		pending_parts: { label: 'Pièces commandées', class: 'badge bg-accent-100 text-accent-700' }
 	};
 
-	const civilityLabels: Record<string, string> = { mr: 'M.', mme: 'Mme', mlle: 'Mlle' };
-
 	function statusLabel(status: string): string {
 		return statusLabels[status]?.label ?? status;
 	}
@@ -61,7 +59,7 @@
 			<div>
 				<div class="flex items-center gap-3">
 					<h1 class="text-2xl font-black text-primary">
-						{civilityLabels[member.civility || ''] || ''} {member.firstname} {member.lastname}
+						{member.firstname} {member.lastname}
 					</h1>
 					<span class={statusClass(member.status)}>{statusLabel(member.status)}</span>
 					{#if member.deletedAt}<span class="badge badge-resigned">Archivé</span>{/if}
@@ -151,60 +149,22 @@
 							<dd><a href="tel:{member.phoneMobile}" class="text-primary hover:underline">{member.phoneMobile}</a></dd>
 						</div>
 					{/if}
-					{#if member.phonePerso}
+					{#if member.town}
 						<div class="flex gap-3">
-							<dt class="text-primary/60 w-24 shrink-0">Fixe</dt>
-							<dd>{member.phonePerso}</dd>
+							<dt class="text-primary/60 w-24 shrink-0">Ville</dt>
+							<dd class="text-primary">{member.town}</dd>
 						</div>
 					{/if}
-					{#if member.address || member.town}
-						<div class="flex gap-3">
-							<dt class="text-primary/60 w-24 shrink-0">Adresse</dt>
-							<dd class="text-primary">
-								{#if member.address}<p>{member.address}</p>{/if}
-								{#if member.zip || member.town}<p>{member.zip} {member.town}</p>{/if}
-							</dd>
-						</div>
-					{/if}
-				</dl>
-			</section>
-
-			<!-- Préférences -->
-			<section class="card p-6">
-				<h2 class="font-black text-primary mb-4">Préférences & Consentements</h2>
-				<dl class="space-y-3 text-sm">
 					<div class="flex gap-3">
-						<dt class="text-primary/60 w-32 shrink-0">Email</dt>
+						<dt class="text-primary/60 w-24 shrink-0">Rappels</dt>
 						<dd>
-							{#if member.consentEmail}
-								<span class="text-green-600">✓ Consentement donné</span>
+							{#if member.emailOptOut}
+								<span class="text-primary/60">Refuse les rappels d'adhésion par email</span>
 							{:else}
-								<span class="text-primary/40">Non renseigné</span>
+								<span class="text-primary">Rappels d'adhésion par email</span>
 							{/if}
 						</dd>
 					</div>
-					<div class="flex gap-3">
-						<dt class="text-primary/60 w-32 shrink-0">SMS</dt>
-						<dd>
-							{#if member.consentSms}
-								<span class="text-green-600">✓ Consentement donné</span>
-							{:else}
-								<span class="text-primary/40">Non renseigné</span>
-							{/if}
-						</dd>
-					</div>
-					{#if member.provenance}
-						<div class="flex gap-3">
-							<dt class="text-primary/60 w-32 shrink-0">Provenance</dt>
-							<dd class="text-primary">{member.provenance}</dd>
-						</div>
-					{/if}
-					{#if member.secteurGeo}
-						<div class="flex gap-3">
-							<dt class="text-primary/60 w-32 shrink-0">Secteur</dt>
-							<dd class="text-primary">{member.secteurGeo}</dd>
-						</div>
-					{/if}
 				</dl>
 			</section>
 

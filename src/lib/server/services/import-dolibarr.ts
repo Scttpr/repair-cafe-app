@@ -5,23 +5,25 @@ import { getSetting } from './settings';
 
 export interface MigratedMember {
 	old_dolibarr_id: number;
-	civility: 'mr' | 'mme' | 'mlle' | null;
 	firstname: string | null;
 	lastname: string | null;
 	email: string | null;
 	phone_mobile: string | null;
-	phone_perso: string | null;
-	address: string | null;
-	zip: string | null;
+	/** Repli si aucun mobile : un seul numéro est conservé. */
+	phone_perso?: string | null;
 	town: string | null;
-	country_code: string;
 	status: 'active' | 'draft' | 'resigned';
-	/** Présent dans les exports Dolibarr, ignoré à l'import (colonne supprimée). */
-	member_type?: string;
-	provenance: string | null;
-	secteur_geo: string | null;
-	consent_sms: boolean;
-	consent_email: boolean;
+	/** Ancien consentement Dolibarr : sans consentement, le membre refuse les rappels. */
+	consent_email?: boolean;
+	// Présents dans les exports Dolibarr mais ignorés à l'import (minimisation des données).
+	civility?: unknown;
+	address?: unknown;
+	zip?: unknown;
+	country_code?: unknown;
+	member_type?: unknown;
+	provenance?: unknown;
+	secteur_geo?: unknown;
+	consent_sms?: unknown;
 	membership_ends_at: string | null;
 	created_at: string | null;
 	validated_at: string | null;
@@ -172,21 +174,13 @@ export async function importDolibarrData(
 				.insert(schema.members)
 				.values({
 					oldDolibarrId: member.old_dolibarr_id,
-					civility: member.civility,
 					firstname: member.firstname.trim(),
 					lastname: member.lastname.trim(),
 					email: member.email?.trim().toLowerCase() || null,
-					phoneMobile: member.phone_mobile,
-					phonePerso: member.phone_perso,
-					address: member.address,
-					zip: member.zip,
+					phoneMobile: member.phone_mobile || member.phone_perso || null,
 					town: member.town,
-					countryCode: member.country_code || 'FR',
 					status: member.status,
-					provenance: member.provenance,
-					secteurGeo: member.secteur_geo,
-					consentSms: member.consent_sms ?? false,
-					consentEmail: member.consent_email ?? false,
+					emailOptOut: !(member.consent_email ?? false),
 					membershipEndsAt: member.membership_ends_at,
 					createdAt: timestamp(member.created_at),
 					validatedAt: timestamp(member.validated_at),

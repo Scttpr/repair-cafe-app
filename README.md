@@ -17,7 +17,7 @@ propre à une structure.
 
 | Module | Description |
 |---|---|
-| **Membres** | Fiches adhérents, statuts (actif/brouillon/résilié), rôles (membre/bénévole/bureau), consentements RGPD, historique complet |
+| **Membres** | Fiches adhérents minimales (nom, email, téléphone, ville), statuts (actif/brouillon/résilié), rôles (membre/bénévole/bureau), refus des rappels, historique complet |
 | **Cotisations** | Enregistrement rapide, modification et suppression (fin d'adhésion recalculée), montants libres, périodes, modes de paiement ; relances manuelles à J-30 et après expiration, dédupliquées par période d'adhésion |
 | **Séances** | Planification et édition des permanences, feuille de séance avec saisie rapide des réparations et pointage des bénévoles ; suppression protégée si un historique existe |
 | **Formations** | Ateliers thématiques (soudure, vélo, couture...) : formateur, jauge de places revérifiée dans la transaction, inscriptions idempotentes et liste des participants |
@@ -239,7 +239,7 @@ JSON dans PostgreSQL. Il attend trois fichiers dans le dossier défini par
 
 | Fichier | Contenu |
 |---|---|
-| `members.json` | adhérents (identité, contact, consentements, statut) |
+| `members.json` | adhérents (identité, contact, statut) ; civilité, adresse, provenance, secteur et consentement SMS de l'export sont ignorés, l'absence de consentement email devient un refus des rappels |
 | `memberships.json` | cotisations (montant, période, paiement) |
 | `repairs.json` | réparations (objet, résultat, poids, CO₂, date de séance) |
 
@@ -423,7 +423,7 @@ de compte : ils interagissent avec l'association via les parcours publics.
 
 - **Auth sans mot de passe** : magic links à usage unique, expiration 15 min.
   Tokens aléatoires hashés (SHA-256) en base, sessions en base également.
-- **Tâches planifiées et purge RGPD** : une tâche horaire, lancée dans l'app (verrou consultatif PostgreSQL : une seule instance à la fois), expire les demandes d'accueil échues, supprime les demandes d'accueil clôturées depuis plus de 30 jours, les magic links utilisés ou expirés depuis plus d'un jour et les sessions de connexion expirées. Chaque exécution journalise uniquement des compteurs. Désactivable par `JOBS_ENABLED=false`. Les relances de cotisation restent manuelles.
+- **Tâches planifiées et purge RGPD** : une tâche horaire, lancée dans l'app (verrou consultatif PostgreSQL : une seule instance à la fois), expire les demandes d'accueil échues, supprime les demandes d'accueil clôturées depuis plus de 30 jours, anonymise les fiches membres archivées depuis plus de 3 ans, supprime les magic links utilisés ou expirés depuis plus d'un jour et les sessions de connexion expirées. Chaque exécution journalise uniquement des compteurs. Désactivable par `JOBS_ENABLED=false`. Les relances de cotisation restent manuelles.
 - **Accueil** : dépôt public sans écriture métier, QR expirant après 24 h et token
   HMAC opaque dont seul le SHA-256 est stocké. La validation authentifiée est
   transactionnelle et consomme la demande. Les montants, dates de cotisation,
@@ -453,8 +453,14 @@ de compte : ils interagissent avec l'association via les parcours publics.
   code applicatif, sans route de modification/suppression. Cette convention
   n'est pas renforcée par un trigger PostgreSQL.
 - **Validation** : Zod côté serveur sur toutes les actions
-- **RGPD** : consentements email/SMS explicites, pas de données sensibles inutiles ;
-  `notification_logs` déduplique les envois sans conserver l'adresse email
+- **RGPD — minimisation** : la fiche membre ne garde que nom, prénom, email,
+  téléphone et ville. L'adresse postale n'est demandée qu'avec un don et
+  n'est stockée que dans le don (obligatoire sur le reçu fiscal). Les rappels
+  d'adhésion relèvent de la relation d'adhésion : envoyés sauf refus
+  (`email_opt_out`), chaque email indiquant comment refuser. Les notes libres
+  excluent les données de santé. Les fiches archivées depuis plus de 3 ans sont
+  anonymisées par la tâche planifiée ; `notification_logs` déduplique les envois
+  sans conserver l'adresse email
 - **Reçus fiscaux** : unicité `(année, numéro)`, séquence annuelle sous verrou,
   snapshot immuable des **données** du reçu, à partir duquel le PDF est
   régénéré à chaque téléchargement ou envoi (le fichier PDF lui-même n'est pas

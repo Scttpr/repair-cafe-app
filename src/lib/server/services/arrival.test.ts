@@ -124,7 +124,6 @@ function validAccueilInput(overrides: Partial<AccueilInput> = {}): AccueilInput 
 		firstname: 'Marie',
 		lastname: 'Martin',
 		email: 'marie@example.fr',
-		consentEmail: true,
 		objectDescription: 'Grille-pain qui ne chauffe plus',
 		...overrides
 	};
@@ -140,7 +139,6 @@ function validValidationInput(
 		firstname: 'Marie',
 		lastname: 'Martin',
 		email: 'marie@example.fr',
-		consentEmail: true,
 		cotisationStartDate: today,
 		cotisationEndDate: addMonths(today, 12),
 		objectDescription: 'Grille-pain qui ne chauffe plus',
@@ -343,7 +341,7 @@ describe('createArrivalRequest — identité résolue par le serveur', () => {
 			firstname: 'Jean',
 			lastname: 'DUPONT',
 			phoneMobile: '0612345678',
-			consentEmail: true
+			town: 'Lyon'
 		});
 
 		const result = await createArrivalRequest(
@@ -351,7 +349,7 @@ describe('createArrivalRequest — identité résolue par le serveur', () => {
 				email: 'jean@example.fr',
 				firstname: 'Pirate',
 				lastname: 'FAUX',
-				consentEmail: false
+				town: 'Ailleurs'
 			})
 		);
 
@@ -361,7 +359,7 @@ describe('createArrivalRequest — identité résolue par le serveur', () => {
 		expect(row.firstname).toBe('Jean');
 		expect(row.lastname).toBe('DUPONT');
 		expect(row.phoneMobile).toBe('0612345678');
-		expect(row.consentEmail).toBe(true);
+		expect(row.town).toBe('Lyon');
 		// Seule la fiche membre préexistante : aucune nouvelle écriture métier.
 		expect(await countBusinessWrites()).toEqual({
 			members: 1,
@@ -1180,14 +1178,22 @@ describe('listArrivalRequests', () => {
 });
 
 describe("don d'un membre à jour (known_ok)", () => {
-	it('conserve le don déclaré sans cotisation et le valide avec un reçu possible', async () => {
-		await createMember({
+	it('conserve le don déclaré sans cotisation et reprend l’adresse du dernier don', async () => {
+		const member = await createMember({
 			email: 'jean@example.fr',
 			lastname: 'DUPONT',
-			membershipEndsAt: '2099-12-31',
-			address: '3 rue du Don',
-			zip: '75003',
-			town: 'Paris'
+			membershipEndsAt: '2099-12-31'
+		});
+		// La fiche membre n'a pas d'adresse : seule celle d'un don précédent existe.
+		await testDb.insert(schema.donations).values({
+			memberId: member.id,
+			donorFirstname: 'Jean',
+			donorLastname: 'DUPONT',
+			donorAddress: '3 rue du Don',
+			donorZip: '75003',
+			donorTown: 'Paris',
+			amount: '5',
+			donationDate: '2025-06-01'
 		});
 		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest({
@@ -1200,6 +1206,9 @@ describe("don d'un membre à jour (known_ok)", () => {
 		const row = await getRequestRow(created.requestId);
 		expect(row.donAmount).toBe('8.00');
 		expect(row.cotisationAmount).toBeNull();
+		expect(row.donAddress).toBe('3 rue du Don');
+		expect(row.donZip).toBe('75003');
+		expect(row.donTown).toBe('Paris');
 
 		const result = await validateArrivalRequest(
 			created.token,
@@ -1210,7 +1219,10 @@ describe("don d'un membre à jour (known_ok)", () => {
 				lastname: 'DUPONT',
 				email: 'jean@example.fr',
 				donAmount: 8,
-				donPaymentMethod: 'especes'
+				donPaymentMethod: 'especes',
+				donAddress: row.donAddress ?? undefined,
+				donZip: row.donZip ?? undefined,
+				donTown: row.donTown ?? undefined
 			}),
 			actorFor(staff)
 		);
@@ -1218,6 +1230,53 @@ describe("don d'un membre à jour (known_ok)", () => {
 		expect(result.ok).toBe(true);
 		if (result.ok) expect(result.donationId).not.toBeNull();
 		expect(await countTable(schema.memberships)).toBe(0);
-		expect(await countTable(schema.donations)).toBe(1);
+		expect(await countTable(schema.donations)).toBe(2);
+	});
+});
+
+describe('adresse postale : uniquement pour un don', () => {
+	it('enregistre l’adresse déclarée avec un don', async () => {
+		const created = await createArrivalRequest(
+			validAccueilInput({
+				donAmount: 5,
+				donAddress: '1 rue du Test',
+				donZip: '75001',
+				donTown: 'Paris'
+			})
+		);
+		if (!created.ok) throw new Error(created.error);
+		const row = await getRequestRow(created.requestId);
+		expect(row.donAddress).toBe('1 rue du Test');
+		expect(row.donZip).toBe('75001');
+		expect(row.donTown).toBe('Paris');
+	});
+
+	it('ignore une adresse envoyée sans don', async () => {
+		const created = await createArrivalRequest(
+			validAccueilInput({ donAddress: '1 rue du Test', donZip: '75001', donTown: 'Paris' })
+		);
+		if (!created.ok) throw new Error(created.error);
+		const row = await getRequestRow(created.requestId);
+		expect(row.donAddress).toBeNull();
+		expect(row.donZip).toBeNull();
+		expect(row.donTown).toBeNull();
+	});
+
+	it('refuse de valider un don sans adresse complète', async () => {
+		const staff = await createUser({ email: 'bureau@example.fr' });
+		const { session, table, created } = await setupPendingRequest({ donAmount: 5 });
+		const result = await validateArrivalRequest(
+			created.token,
+			validValidationInput({
+				sessionId: session.id,
+				tableId: table.id,
+				cotisationAmount: 10,
+				donAmount: 5
+			}),
+			actorFor(staff)
+		);
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error).toMatch(/Adresse complète requise/);
+		expect(await countTable(schema.donations)).toBe(0);
 	});
 });
