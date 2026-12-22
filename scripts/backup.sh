@@ -20,6 +20,10 @@
 
 set -euo pipefail
 
+# Les dumps contiennent des données personnelles : fichiers lisibles par le
+# seul propriétaire (600), répertoire créé en 700.
+umask 077
+
 cd "$(dirname "$0")/.."
 
 # Charge le .env du projet (BACKUP_DIR, RETENTION_DAYS, BACKUP_HOOK...) de

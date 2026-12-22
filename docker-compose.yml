@@ -127,13 +127,14 @@ services:
   # renouvelés sans intervention), headers de sécurité, compression,
   # sonde active sur /healthz. Seul point d'entrée exposé sur l'hôte.
   # En Podman rootless (ports < 1024 non bindables), surcharger les ports
-  # via CADDY_HTTP_PORT / CADDY_HTTPS_PORT dans .env.
+  # via CADDY_HTTP_PORT / CADDY_HTTPS_PORT dans .env. CADDY_BIND=127.0.0.1
+  # limite l'écoute à la machine locale (instance locale non exposée).
   caddy:
     image: caddy:2-alpine
     ports:
-      - "${CADDY_HTTP_PORT:-80}:80"
-      - "${CADDY_HTTPS_PORT:-443}:443"
-      - "${CADDY_HTTPS_PORT:-443}:443/udp"
+      - "${CADDY_BIND:-0.0.0.0}:${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_BIND:-0.0.0.0}:${CADDY_HTTPS_PORT:-443}:443"
+      - "${CADDY_BIND:-0.0.0.0}:${CADDY_HTTPS_PORT:-443}:443/udp"
     environment:
       DOMAIN: ${DOMAIN:-http://localhost}
       APP_UPSTREAM_PORT: ${APP_UPSTREAM_PORT:-3000}
@@ -159,8 +160,8 @@ services:
   mailpit:
     image: axllent/mailpit:v1.35
     ports:
-      - "1025:1025"
-      - "8025:8025"
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
     logging: *default-logging
     networks:
       - repaircafe

@@ -11,7 +11,7 @@ services:
     build:
       target: dev
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     environment:
       NODE_ENV: development
       # Valeurs en dur (pas d'interpolation .env) : en dev l'app est toujours
@@ -44,7 +44,7 @@ services:
   # En dev uniquement : rouvrir le port PostgreSQL pour un accès psql local.
   db:
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
   caddy:
     deploy:
