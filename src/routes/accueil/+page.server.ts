@@ -6,7 +6,8 @@ import { accueilLookupSchema, accueilSchema, firstError } from '$lib/validation'
 import { clientIp, rateLimiter } from '$lib/server/rate-limit';
 import { todayStr } from '$lib/dates';
 import { createArrivalRequest, lookupArrivalEmail } from '$lib/server/services/accueil';
-import { getSetting } from '$lib/server/services/settings';
+import { getDefaultMembershipAmount } from '$lib/server/services/settings';
+import { APP_URL } from '$lib/server/config';
 import QRCode from 'qrcode';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -35,8 +36,7 @@ export const load: PageServerLoad = async () => {
 		.orderBy(asc(schema.sessions.startTime))
 		.limit(1);
 
-	const appUrl = process.env.APP_URL || 'http://localhost:3000';
-	const accueilUrl = `${appUrl}/accueil`;
+	const accueilUrl = `${APP_URL}/accueil`;
 	const qrCodeDataUrl = await QRCode.toDataURL(accueilUrl, {
 		width: 300,
 		margin: 2,
@@ -50,8 +50,8 @@ export const load: PageServerLoad = async () => {
 		accueilUrl,
 		requestKey: crypto.randomUUID(),
 		// Montant habituel de cotisation, pour pré-remplir la déclaration du
-		// visiteur (setting public par nature ; vide si non configuré).
-		defaultCotisationAmount: await getSetting('default_membership_amount', '')
+		// visiteur (setting public par nature).
+		defaultCotisationAmount: await getDefaultMembershipAmount()
 	};
 };
 
@@ -118,8 +118,7 @@ export const actions: Actions = {
 			return fail(result.status, { error: result.error, values: raw });
 		}
 
-		const appUrl = process.env.APP_URL || 'http://localhost:3000';
-		const validationUrl = `${appUrl}/admin/arrivals/${result.token}`;
+		const validationUrl = `${APP_URL}/admin/arrivals/${result.token}`;
 		const qrCodeDataUrl = await QRCode.toDataURL(validationUrl, {
 			width: 320,
 			margin: 2,

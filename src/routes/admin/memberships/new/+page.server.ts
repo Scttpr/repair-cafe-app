@@ -1,11 +1,10 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { and, eq, isNull } from 'drizzle-orm';
+import { isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { assertAuthorized, authorize } from '$lib/server/guards';
-import { canManageFinances } from '$lib/server/roles';
 import { recordMembership } from '$lib/server/services/memberships';
-import { getSetting } from '$lib/server/services/settings';
+import { getDefaultMembershipAmount, getSetting } from '$lib/server/services/settings';
 import { BusinessRuleError } from '$lib/server/services/errors';
 import { recordAuditLog } from '$lib/server/audit';
 import { membershipSchema } from '$lib/validation';
@@ -13,33 +12,35 @@ import { todayStr, addMonths } from '$lib/dates';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
-	assertAuthorized(locals.user, canManageFinances);
+	assertAuthorized(locals.user);
 	const preselectedMember = url.searchParams.get('member');
 
-	// Liste des membres actifs pour le select
-	const activeMembers = await db
+	// Tous les membres non archivés : réadhésion d'un ancien membre ou activation d'un brouillon.
+	const members = await db
 		.select({
 			id: schema.members.id,
 			firstname: schema.members.firstname,
 			lastname: schema.members.lastname,
-			membershipEndsAt: schema.members.membershipEndsAt
+			status: schema.members.status
 		})
 		.from(schema.members)
-		.where(and(eq(schema.members.status, 'active'), isNull(schema.members.deletedAt)))
+		.where(isNull(schema.members.deletedAt))
 		.orderBy(schema.members.lastname, schema.members.firstname);
 
 	const currentYear = new Date().getFullYear();
 	const [defaultAmount, configuredDuration] = await Promise.all([
-		getSetting('default_membership_amount', '10.00'),
+		getDefaultMembershipAmount(),
 		getSetting('default_membership_duration_months', '12')
 	]);
 	const parsedDuration = Number.parseInt(configuredDuration, 10);
 	const defaultDurationMonths = Number.isInteger(parsedDuration) && parsedDuration > 0 ? parsedDuration : 12;
 	const defaultStartDate = todayStr();
 
+	const preselectedId = parseInt(preselectedMember ?? '', 10);
+
 	return {
-		activeMembers,
-		preselectedMember: preselectedMember ? parseInt(preselectedMember, 10) : null,
+		members,
+		preselectedMember: members.some((m) => m.id === preselectedId) ? preselectedId : null,
 		currentYear,
 		defaultAmount,
 		defaultDurationMonths,
@@ -50,7 +51,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
-		const denied = authorize(locals.user, canManageFinances);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const formData = await request.formData();

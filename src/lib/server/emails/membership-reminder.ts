@@ -19,7 +19,9 @@ export function renderMembershipReminderEmail(
 
 const message = expired
 		? `Votre adhésion est expirée depuis le ${end}. Vous pouvez la renouveler lors de votre prochaine visite.`
-		: `Votre adhésion expire le ${end}. Pensez à la renouveler lors de votre prochaine visite.`;
+		: data.membershipEndsAt === data.today
+			? `Votre adhésion expire aujourd'hui (${end}). Pensez à la renouveler lors de votre prochaine visite.`
+			: `Votre adhésion expire le ${end}. Pensez à la renouveler lors de votre prochaine visite.`;
 const text = `Bonjour ${data.firstname},\n\n${message}\n\n${data.assocName}`;
 const html = emailShell({
 		title: subject,

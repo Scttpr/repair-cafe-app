@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { todayStr, isoDate, addMonths } from './dates';
+import { todayStr, isoDate, addMonths, addDays } from './dates';
 
 describe('isoDate', () => {
 	it('convertit une Date en chaîne ISO YYYY-MM-DD', () => {
@@ -148,5 +148,13 @@ describe('addMonths', () => {
 	it('cas métier : durée personnalizable (6 mois, 3 mois)', () => {
 		expect(addMonths('2026-03-31', 6)).toBe('2026-09-30'); // sept n'a que 30 jours
 		expect(addMonths('2026-10-31', 3)).toBe('2027-01-31'); // jan a 31 jours
+	});
+});
+
+describe('addDays', () => {
+	it('ajoute des jours en franchissant mois et année', () => {
+		expect(addDays('2026-12-22', 30)).toBe('2027-01-21');
+		expect(addDays('2026-02-27', 2)).toBe('2026-03-01');
+		expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
 	});
 });

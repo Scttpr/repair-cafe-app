@@ -20,7 +20,9 @@ x-logging: &default-logging
 x-app-environment: &app-environment
   NODE_ENV: production
   DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans .env}@db:5432/repaircafe
-  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  # Obligatoire en production : l'app refuse de démarrer sans SMTP_HOST (en dev,
+  # docker-compose.dev.yml le fixe sur le service mailpit).
+  SMTP_HOST: ${SMTP_HOST:-}
   SMTP_PORT: ${SMTP_PORT:-1025}
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASS: ${SMTP_PASS:-}
@@ -40,6 +42,7 @@ x-app-environment: &app-environment
   # Fuseau horaire métier : todayStr() (src/lib/dates.ts) s'en sert pour
   # la date du jour et les séances à venir. Défaut Europe/Paris.
   APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
+  JOBS_ENABLED: ${JOBS_ENABLED:-true}
 
 services:
   app:
@@ -154,7 +157,7 @@ services:
   # Mailpit pour intercepter les emails en dev (magic links) — profil dev :
   # docker compose --profile dev up -d mailpit puis http://localhost:8025.
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.35
     ports:
       - "1025:1025"
       - "8025:8025"

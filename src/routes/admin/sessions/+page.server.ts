@@ -2,9 +2,11 @@ import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, asc, eq, sql, isNotNull } from 'drizzle-orm';
 import { todayStr } from '$lib/dates';
+import { assertAuthorized } from '$lib/server/guards';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
+	assertAuthorized(locals.user);
 	const today = todayStr();
 
 	// Uniquement les permanences Repair Café (les formations ont leur propre module)

@@ -18,13 +18,13 @@ propre à une structure.
 | Module | Description |
 |---|---|
 | **Membres** | Fiches adhérents, statuts (actif/brouillon/résilié), rôles (membre/bénévole/bureau), consentements RGPD, historique complet |
-| **Cotisations** | Enregistrement rapide, montants libres, périodes, modes de paiement ; relances manuelles à J-30 et après expiration, dédupliquées par période d'adhésion |
+| **Cotisations** | Enregistrement rapide, modification et suppression (fin d'adhésion recalculée), montants libres, périodes, modes de paiement ; relances manuelles à J-30 et après expiration, dédupliquées par période d'adhésion |
 | **Séances** | Planification et édition des permanences, feuille de séance avec saisie rapide des réparations et pointage des bénévoles ; suppression protégée si un historique existe |
 | **Formations** | Ateliers thématiques (soudure, vélo, couture...) : formateur, jauge de places revérifiée dans la transaction, inscriptions idempotentes et liste des participants |
 | **Réparations** | Création et édition des fiches objets (catégorie, résultat, poids, résolution, CO₂ évité) ; CO₂ saisi manuellement ou calculé avec le facteur configurable ; statistiques d'impact |
-| **Dons & CERFA** | Enregistrement des dons, reçus fiscaux PDF numérotés par année dans un registre concurrence-safe, snapshot immuable et envoi par email |
-| **Accueil permanence** | À `/accueil`, parcours public en étapes : le visiteur saisit son email, puis — selon qu'il est connu et à jour de cotisation — complète son inscription et/ou déclare sa cotisation, décrit son objet et reçoit un QR code valable 24 h. **Aucun membre, paiement, don, réparation ou pointage n'est créé à cette étape.** Un membre de l'équipe authentifié scanne le QR (caméra ou saisie manuelle), vérifie le profil et les règlements avec le visiteur, puis l'oriente vers une table dans `/admin/arrivals/scan`. Toute opération financière exige un trésorier ou un administrateur. |
-| **Paramètres** | Informations association (pour CERFA), valeurs par défaut (cotisation, lieu/horaires), facteur CO₂, gestion des utilisateurs et rôles |
+| **Dons & CERFA** | Enregistrement des dons, reçus fiscaux PDF numérotés par année dans un registre concurrence-safe, snapshot immuable des données et envoi par email ; don modifiable/supprimable tant qu'aucun reçu n'est émis, puis annulation motivée du reçu (numéro conservé) |
+| **Accueil permanence** | À `/accueil`, parcours public en étapes : le visiteur saisit son email, puis — selon qu'il est connu et à jour de cotisation — complète son inscription et/ou déclare sa cotisation, décrit son objet et reçoit un QR code valable 24 h. **Aucun membre, paiement, don, réparation ou pointage n'est créé à cette étape.** Un membre de l'équipe authentifié scanne le QR (caméra ou saisie manuelle), vérifie le profil et les règlements avec le visiteur, puis l'oriente vers une table dans `/admin/arrivals/scan`. |
+| **Paramètres** | Informations association (pour CERFA), valeurs par défaut (cotisation, lieu/horaires), facteur CO₂, comptes des membres du bureau |
 
 ## Stack technique
 
@@ -69,7 +69,8 @@ Sous Podman rootless (ports < 1024 non bindables), définir dans `.env`
 `CADDY_HTTP_PORT=8080` et `APP_URL=http://localhost:8080`, puis ouvrir
 `http://localhost:8080`.
 
-Le compte admin initial est défini par `ADMIN_EMAIL` (défaut : `admin@repaircafe.local`).
+Le compte admin initial est défini par `ADMIN_EMAIL` (défaut : `admin@repaircafe.local`) ;
+le seed crée aussi la fiche membre du bureau active à laquelle il est lié.
 Connectez-vous avec cet email pour recevoir un magic link.
 
 Les migrations de schéma sont appliquées automatiquement au démarrage par
@@ -118,8 +119,8 @@ Le parcours public est volontairement séparé de toute écriture métier :
    le SHA-256 du token est stocké ; le secret HMAC est conservé dans les paramètres
    serveur. À ce stade, aucune fiche membre, cotisation, don, réparation ou présence
    n'est créée.
-5. Dans **Admin > Valider un accueil**, un bénévole, trésorier ou administrateur
-   authentifié utilise la caméra (`BarcodeDetector`) ou colle le contenu du QR.
+5. Dans **Admin > Valider un accueil**, un membre du bureau connecté utilise la caméra (`BarcodeDetector`) ou colle le contenu du QR ; sans `BarcodeDetector` (Safari, Firefox), l'appareil photo natif du téléphone ouvre directement le lien du QR.
+   QR perdu ou caméra indisponible : **Admin > Demandes d'accueil** (`/admin/arrivals`) liste les demandes en attente puis les demandes récentes (7 jours) et ouvre la même page de validation par identifiant (`/admin/arrivals/requests/[id]`). Un membre à jour peut déclarer un don optionnel à l'étape objet (sans cotisation). Si la séance n'a aucune table, une table peut être créée depuis la page de validation, et la feuille de séance propose « Créer N tables » (Table 1…N, idempotent).
    Il compare les données avec le visiteur, choisit la séance et une table de cette
    séance, puis valide ou refuse la demande dans une transaction. Sans
    correspondance exacte d'email, des **fiches proches sont signalées**
@@ -129,15 +130,8 @@ Le parcours public est volontairement séparé de toute écriture métier :
 6. La validation crée les écritures nécessaires (membre, cotisation, don, réparation,
    présence à la table) — le visiteur apparaît alors dans la feuille de séance — et
    oriente le visiteur. Le QR est ensuite consommé : un nouveau scan ne peut pas
-   rejouer l'opération. Un bénévole peut valider le profil existant d'un membre dont
-   la cotisation est à jour, sans règlement à confirmer. La création d'un profil, une
-   cotisation due, les dons, les CERFA et la réactivation d'une archive exigent un
-   trésorier ou un administrateur.
-
-> **Note** : l'ancienne page publique `/inscription` (pré-inscription à une séance
-> ou une formation, avec écriture immédiate) a été retirée. Le service
-> `registerForSession` et son schéma sont conservés dans `src/lib/server/services/`
-> pour une éventuelle réintroduction ; plus aucune route ne les appelle.
+   rejouer l'opération. Une cotisation due doit être confirmée (montant réellement
+   encaissé) avant la validation ; une fiche archivée est réactivée par la validation.
 
 ### En développement (avec Docker, hot reload)
 
@@ -260,6 +254,10 @@ L'import est **transactionnel et idempotent** : les mappings d'IDs déjà prése
 sont récupérés, une seconde exécution compte les lignes `existing` au lieu de
 les dupliquer, et les compteurs distinguent `inserted`, `existing` et `skipped`.
 Une erreur de validation ou de conflit annule l'ensemble de l'import.
+Attention : la déduplication repose sur `oldDolibarrId`. Une cotisation, un
+membre ou une réparation importés puis supprimés dans l'application seront
+recréés si l'import est relancé : corrigez plutôt que supprimer, ou retirez la
+ligne des fichiers JSON avant de réimporter.
 
 ```bash
 MIGRATION_OUTPUT_DIR=/chemin/vers/json npm run db:import
@@ -279,7 +277,7 @@ npm run test          # Vitest : unitaires + intégration PostgreSQL
 npm run test:e2e      # Playwright : parcours publics + admin (voir ci-dessous)
 ```
 
-Les tests couvrent notamment les rôles/permissions, les schémas Zod, les dates
+Les tests couvrent notamment les gardes d'accès et la synchronisation des comptes, les schémas Zod, les dates
 et fuseaux, les emails, les workflows d'accueil et d'inscription, les jauges
 concurrentes, le registre CERFA, les notifications et l'import Dolibarr.
 
@@ -312,10 +310,16 @@ nix-shell -p nodejs_22 chromium --run \
 ```
 
 Couverture : landing, retrait de l'ancienne page /inscription (404), parcours
-d'accueil à étapes pour un nouveau visiteur (email → inscription → cotisation →
-objet → QR) puis scan/validation du QR avec orientation vers une table et rejeu
-du QR refusé, membre connu à jour allant directement à l'étape objet, membre à
-cotisation échue passant par l'étape cotisation, connexion admin par magic link.
+d'accueil à étapes (nouveau visiteur, membre à jour, cotisation échue, alerte
+anti-doublon) avec validation par QR, demande retrouvée sans QR via
+`/admin/arrivals` puis validée, connexion par magic link (confirmation par
+bouton) et lien invalide, cotisation (création pour un brouillon, modification,
+suppression), don (reçu CERFA, PDF `application/pdf`, annulation avec motif et
+exclusion du total, « Dupliquer pour correction »), séance (création, « Créer N
+tables », bénévole présent), paramètres (`cerfa_prefix`, `assoc_object`,
+création d'un compte pour un membre du bureau, désactivation quand la fiche
+quitte le bureau) et journal d'audit. Générer un reçu CERFA consomme un numéro
+du registre : lancer ces tests sur une base jetable.
 Les tests utilisent des données jetables `@e2e.test` supprimées automatiquement
 au teardown. Utiliser de préférence une base dédiée : si la séance marqueur est
 encore référencée par une donnée inconnue, le cleanup s'interrompt au lieu de
@@ -352,22 +356,21 @@ l'hydratation.
 ├── src/
 │   ├── lib/
 │   │   ├── components/         # MemberForm.svelte (réutilisable), CityZipField
-│   │   ├── constants.ts        # catégories, moyens de paiement, libellés de rôles
+│   │   ├── constants.ts        # catégories, moyens de paiement, libellés de rôles des fiches
 │   │   ├── dates.ts            # todayStr / isoDate / addMonths (source unique)
 │   │   ├── format.ts           # formatage FR (dates, devises, réf. CERFA)
 │   │   ├── text.ts             # normalisation de texte (normName)
 │   │   ├── validation.ts       # schémas Zod partagés + helper FormData membre
 │   │   └── server/
-│   │       ├── auth.ts         # sessions + magic links + rôles
+│   │       ├── auth.ts         # sessions + magic links
 │   │       ├── cerfa.ts        # génération PDF reçus fiscaux
 │   │       ├── email.ts        # envoi magic links + CERFA
 │   │       ├── emails/         # templates HTML échappés (magic link, CERFA, confirmations, relances)
 │   │       ├── guards.ts       # garde d'autorisation centralisée (actions/loads)
 │   │       ├── logger.ts       # logger JSON minimal (serveur)
 │   │       ├── rate-limit.ts   # rate limiting en mémoire (login, formulaires publics)
-│   │       ├── roles.ts        # matrice des permissions (module pur, testé)
-│   │       ├── services/       # logique métier transactionnelle (membres, cotisations,
-│   │       │                   #   réparations, participations, accueil, inscription,
+│   │       ├── services/       # logique métier transactionnelle (membres, comptes, cotisations,
+│   │       │                   #   réparations, participations, accueil,
 │   │       │                   #   notifications, import Dolibarr) — les routes parsent,
 │   │       │                   #   valident et appellent les services
 │   │       └── db/
@@ -389,37 +392,42 @@ l'hydratation.
 │           ├── sessions/       # permanences + feuille de séance
 │           ├── trainings/      # formations (jauge, inscrits, formateur)
 │           ├── repairs/        # création/édition des réparations + stats CO₂
-│           ├── donations/      # dons + CERFA (snapshot et PDF immuables)
+│           ├── donations/      # dons + CERFA (snapshot immuable, annulation de reçu)
 │           └── settings/       # paramètres (admin)
 └── static/
     └── favicon.svg
 ```
 
-## Rôles et permissions
+## Accès à l'application
 
-| Rôle | Membres | Cotisations | Séances | Réparations | Dons | Paramètres |
-|---|---|---|---|---|---|---|
-| **Admin** | oui | oui | oui | oui | oui | oui |
-| **Trésorier** | oui | oui | oui | oui | oui | non |
-| **Bénévole** | lecture | non | saisie | saisie | non | non |
-| **Lecteur** | lecture | lecture | lecture | lecture | lecture | non |
+Il n'existe qu'**un seul niveau d'accès** : seuls les membres du bureau
+(fiche membre au rôle « Bureau ») **actifs** et non archivés ont un compte, et
+tout compte actif dispose de **tous les droits** (membres, cotisations, séances,
+réparations, dons et reçus fiscaux, paramètres). Bénévoles et adhérents n'ont pas
+de compte : ils interagissent avec l'association via les parcours publics.
 
-Précisions de gestion : l'ajout et le retrait de présences ainsi que les
-assignations sont de la saisie courante bénévole. Supprimer une réparation ou
-une table exige trésorier/admin, et supprimer une séance ou formation est
-réservé à l'admin. La modification d'une formation suit la gestion des membres
-(trésorier/admin), tandis qu'une séance repair est modifiable dès le bénévole.
-L'accueil peut indiquer à un bénévole qu'une validation financière est requise,
-sans lui transmettre les montants ni les dates correspondantes.
+- **Créer un compte** : **Admin > Paramètres > Utilisateurs**, à partir d'une fiche
+  du bureau active sans compte (email et nom repris de la fiche par défaut).
+- **Le compte suit la fiche** : modifier une fiche pour qu'elle ne soit plus
+  « Bureau » ou plus active, ou l'archiver, désactive le compte lié dans la même
+  transaction (audit `user.deactivated`). Le compte n'est **jamais réactivé
+  automatiquement** ; sa réactivation manuelle est refusée tant que la fiche n'est
+  pas de nouveau éligible.
+- **Garde-fou** : une modification, un archivage ou une désactivation qui
+  laisserait l'application sans aucun compte actif est refusé.
+- **Comptes historiques** sans fiche liée : signalés « non lié à une fiche » dans
+  la liste, ils peuvent être liés à une fiche du bureau active ; ils ne peuvent
+  pas être réactivés sans ce lien.
 
 ## Sécurité
 
 - **Auth sans mot de passe** : magic links à usage unique, expiration 15 min.
   Tokens aléatoires hashés (SHA-256) en base, sessions en base également.
+- **Tâches planifiées et purge RGPD** : une tâche horaire, lancée dans l'app (verrou consultatif PostgreSQL : une seule instance à la fois), expire les demandes d'accueil échues, supprime les demandes d'accueil clôturées depuis plus de 30 jours, les magic links utilisés ou expirés depuis plus d'un jour et les sessions de connexion expirées. Chaque exécution journalise uniquement des compteurs. Désactivable par `JOBS_ENABLED=false`. Les relances de cotisation restent manuelles.
 - **Accueil** : dépôt public sans écriture métier, QR expirant après 24 h et token
   HMAC opaque dont seul le SHA-256 est stocké. La validation authentifiée est
   transactionnelle et consomme la demande. Les montants, dates de cotisation,
-  `tokenHash` et `clientRequestId` ne sont pas sérialisés pour un bénévole.
+  `tokenHash` et `clientRequestId` ne sont jamais sérialisés vers le navigateur.
   La recherche d'email de l'étape 1 ne révèle que le branchement du parcours
   (email connu ou non, cotisation à jour ou non) — jamais d'identité ni de
   dates — et elle est rate-limitée (30/10 min par IP) ; pour un email connu,
@@ -427,9 +435,15 @@ sans lui transmettre les montants ni les dates correspondantes.
   jamais depuis le formulaire (anti-usurpation).
 - **Sessions** : cookies httpOnly, sameSite=lax, secure en prod, expiration 30 j glissante
 - **CSRF** : protection SvelteKit native (`checkOrigin`)
-- **Autorisations** : garde centralisée (`src/lib/server/guards.ts`) appliquée sur
-  toutes les actions admin ; la matrice ci-dessus est appliquée côté serveur et
-  les commandes interdites sont masquées dans la navigation et les formulaires
+- **Autorisations** : garde centralisée (`src/lib/server/guards.ts`) appliquée,
+  en plus de la protection des routes `/admin`, sur tous les chargements et
+  actions admin et sur l'endpoint PDF : elle exige un compte actif authentifié
+  (défense en profondeur ; voir « Accès à l'application »)
+- **Anti-énumération du login** : la demande de magic link renvoie toujours la
+  même réponse, en temps quasi constant, que le compte existe ou non ; la
+  recherche du compte et l'envoi de l'email se font en tâche de fond
+- **Emails insensibles à la casse** : emails des fiches et des comptes stockés en
+  minuscules, unicité garantie par des index sur `lower(email)`
 - **Rate limiting** : en mémoire (`src/lib/server/rate-limit.ts`) sur le login
   (anti email-bombing) et les formulaires publics ; à remplacer par un stockage
   partagé si l'app tourne en multi-instances
@@ -442,8 +456,11 @@ sans lui transmettre les montants ni les dates correspondantes.
 - **RGPD** : consentements email/SMS explicites, pas de données sensibles inutiles ;
   `notification_logs` déduplique les envois sans conserver l'adresse email
 - **Reçus fiscaux** : unicité `(année, numéro)`, séquence annuelle sous verrou,
-  snapshot immuable utilisé pour le PDF et l'email ; télécharger un reçu exige
-  le rôle trésorier ou admin
+  snapshot immuable des **données** du reçu, à partir duquel le PDF est
+  régénéré à chaque téléchargement ou envoi (le fichier PDF lui-même n'est pas
+  conservé) ; un reçu émis ne se modifie ni ne se supprime : il s'annule avec un
+  motif (`cerfa.cancelled`), son numéro reste au registre et le PDF porte alors
+  la mention « ANNULÉ » ; télécharger un reçu exige un compte authentifié
 
 Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md).
 
@@ -454,14 +471,16 @@ Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md).
 | `DATABASE_URL` | `postgres://...` | Connexion PostgreSQL (dev sur l'hôte) |
 | `POSTGRES_PASSWORD` | — | Mot de passe PostgreSQL (requis par docker-compose) |
 | `APP_URL` | `http://localhost` | URL publique (liens email, QR codes, protection CSRF via `ORIGIN`) |
+| `JOBS_ENABLED` | `true` | `false` désactive les tâches planifiées (expiration des demandes d'accueil, purge RGPD) ; jamais actives pendant le build ni sous Vitest ; à désactiver pour les tests e2e qui partagent une base (la CI le fait) |
 | `APP_TIMEZONE` | `Europe/Paris` | Fuseau métier de `todayStr()` (dates du jour, séances à venir, relances) ; repli sur le défaut si la valeur est invalide |
 | `DOMAIN` | `localhost` | Domaine public servi par Caddy (HTTPS automatique) |
 | `ADDRESS_HEADER` | `x-forwarded-for` | En-tête lu par adapter-node pour `getClientAddress()` derrière Caddy |
 | `XFF_DEPTH` | `1` | Nombre de sauts proxy de confiance ; évite d'utiliser l'IP de Caddy pour le rate limiting |
 | `CADDY_HTTP_PORT` / `CADDY_HTTPS_PORT` | `80` / `443` | Ports publiés par Caddy (8080/8443 sous Podman rootless) |
 | `APP_IMAGE` / `TOOLS_IMAGE` | — | Images pré-construites depuis un registry (GHCR via la CI) au lieu de builder sur l'hôte — renseigner les deux |
-| `SMTP_HOST/PORT/USER/PASS` | — | Serveur SMTP sortant |
-| `SMTP_FROM` | `noreply@...` | Adresse expéditrice |
+| `SMTP_HOST` | — (`localhost` hors production) | Serveur SMTP sortant. **Obligatoire en production** : l'app refuse de démarrer sans (en dev Docker, `docker-compose.dev.yml` fixe `mailpit`) |
+| `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | `1025` / — / — | Port et identifiants SMTP |
+| `SMTP_FROM` | `noreply@repaircafe.local` | Adresse expéditrice |
 | `ADMIN_EMAIL` | `admin@repaircafe.local` | Email du compte admin initial (seed) |
 | `MIGRATION_OUTPUT_DIR` | `./migration-output` | Dossier des JSON à importer (script `db:import`) |
 | `BACKUP_DIR` | `./backups` | Répertoire des sauvegardes (scripts/backup.sh) |

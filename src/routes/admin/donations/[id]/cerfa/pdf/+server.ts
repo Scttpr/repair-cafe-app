@@ -4,13 +4,12 @@ import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { getCerfaDocument } from '$lib/server/cerfa';
 import { assertAuthorized } from '$lib/server/guards';
-import { canManageFinances } from '$lib/server/roles';
 import type { RequestHandler } from './$types';
 
 // GET /admin/donations/[id]/cerfa/pdf — télécharge le PDF du reçu fiscal
 export const GET: RequestHandler = async ({ params, locals }) => {
-	// Reçu fiscal = document financier avec données personnelles : trésorier et admin.
-	assertAuthorized(locals.user, canManageFinances);
+	// Reçu fiscal = document financier avec données personnelles : compte du bureau requis.
+	assertAuthorized(locals.user);
 
 	const donationId = parseInt(params.id, 10);
 	if (isNaN(donationId)) error(404, 'Don introuvable');

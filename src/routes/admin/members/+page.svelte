@@ -56,14 +56,12 @@
 				{data.stats.active} actifs · {data.stats.draft} brouillons · {data.stats.resigned} résiliés
 			</p>
 		</div>
-		{#if data.permissions.manageMembers}
-			<a href="/admin/members/new" class="btn-primary">
-				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-				</svg>
-				Nouveau membre
-			</a>
-		{/if}
+		<a href="/admin/members/new" class="btn-primary">
+			<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+			</svg>
+			Nouveau membre
+		</a>
 	</div>
 
 	<!-- Filtres -->
@@ -109,9 +107,7 @@
 							<th scope="col" class="hidden md:table-cell">Contact</th>
 							<th scope="col" class="hidden sm:table-cell">Ville</th>
 							<th scope="col">Statut</th>
-							{#if data.permissions.readFinances}
-								<th scope="col" class="hidden lg:table-cell">Adhésion</th>
-							{/if}
+							<th scope="col" class="hidden lg:table-cell">Adhésion</th>
 							<th scope="col"><span class="sr-only">Actions</span></th>
 						</tr>
 					</thead>
@@ -139,23 +135,21 @@
 								<td>
 									<span class={statusClass(member.status)}>{statusLabel(member.status)}</span>
 								</td>
-								{#if data.permissions.readFinances}
-								<td class="hidden lg:table-cell">
-									{#if member.membershipEndsAt}
-										{#if isExpired(member.membershipEndsAt)}
-											<span class="text-sm text-red-600 font-medium">Expirée</span>
-											<p class="text-xs text-primary/40">{formatDate(member.membershipEndsAt, 'short')}</p>
-										{:else if isExpiringSoon(member.membershipEndsAt)}
-											<span class="text-sm text-orange-600 font-medium">Expire bientôt</span>
-											<p class="text-xs text-primary/40">{formatDate(member.membershipEndsAt, 'short')}</p>
-										{:else}
-											<span class="text-sm text-primary/70">{formatDate(member.membershipEndsAt, 'short')}</span>
-										{/if}
+							<td class="hidden lg:table-cell">
+								{#if member.membershipEndsAt}
+									{#if isExpired(member.membershipEndsAt)}
+										<span class="text-sm text-red-600 font-medium">Expirée</span>
+										<p class="text-xs text-primary/40">{formatDate(member.membershipEndsAt, 'short')}</p>
+									{:else if isExpiringSoon(member.membershipEndsAt)}
+										<span class="text-sm text-orange-600 font-medium">Expire bientôt</span>
+										<p class="text-xs text-primary/40">{formatDate(member.membershipEndsAt, 'short')}</p>
 									{:else}
-										<span class="text-sm text-primary/40">—</span>
+										<span class="text-sm text-primary/70">{formatDate(member.membershipEndsAt, 'short')}</span>
 									{/if}
-								</td>
+								{:else}
+									<span class="text-sm text-primary/40">—</span>
 								{/if}
+							</td>
 								<td class="text-right">
 									<a href="/admin/members/{member.id}" class="btn-ghost text-xs px-2 py-1">Voir</a>
 								</td>

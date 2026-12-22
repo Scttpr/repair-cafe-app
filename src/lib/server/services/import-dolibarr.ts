@@ -16,7 +16,8 @@ export interface MigratedMember {
 	town: string | null;
 	country_code: string;
 	status: 'active' | 'draft' | 'resigned';
-	member_type: string;
+	/** Présent dans les exports Dolibarr, ignoré à l'import (colonne supprimée). */
+	member_type?: string;
 	provenance: string | null;
 	secteur_geo: string | null;
 	consent_sms: boolean;
@@ -70,7 +71,7 @@ export interface ImportCounter {
 	skipped: number;
 }
 
-export interface DolibarrImportResult {
+interface DolibarrImportResult {
 	members: ImportCounter;
 	memberships: ImportCounter;
 	sessions: ImportCounter;
@@ -182,7 +183,6 @@ export async function importDolibarrData(
 					town: member.town,
 					countryCode: member.country_code || 'FR',
 					status: member.status,
-					memberType: member.member_type || 'standard',
 					provenance: member.provenance,
 					secteurGeo: member.secteur_geo,
 					consentSms: member.consent_sms ?? false,

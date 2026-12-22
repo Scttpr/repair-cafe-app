@@ -6,7 +6,6 @@
 	type Props = {
 		data: {
 			member?: Member | null;
-			user?: { role: string; id: number } | null;
 		};
 		form?: {
 			error?: string;
@@ -68,7 +67,7 @@
 		</div>
 	{/if}
 
-	<form method="POST" class="space-y-6">
+	<form method="POST" action={isEdit ? '?/update' : undefined} class="space-y-6">
 		<!-- Identité -->
 		<section class="card p-6 space-y-4">
 			<h2 class="text-xl font-black text-primary">Identité</h2>
@@ -217,16 +216,9 @@
 						<option value="volunteer">Bénévole</option>
 						<option value="board">Bureau</option>
 					</select>
-				</div>
-				<div>
-					<label for="membershipEndsAt" class="label">Fin d'adhésion</label>
-					<input
-						type="date"
-						id="membershipEndsAt"
-						name="membershipEndsAt"
-						value={member?.membershipEndsAt ?? fv('membershipEndsAt')}
-						class="input"
-					/>
+					<p class="mt-1 text-xs text-primary/50">
+						Seuls les membres du bureau actifs peuvent avoir un compte sur l'application.
+					</p>
 				</div>
 			</div>
 		</section>

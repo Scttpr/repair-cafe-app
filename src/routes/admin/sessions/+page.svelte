@@ -18,14 +18,12 @@
 				{formatNumber(data.stats.totalWeight, 0)} kg · {formatNumber(data.stats.totalCo2, 0)} kg CO₂ évité
 			</p>
 		</div>
-		{#if data.permissions.recordRepairs}
-			<a href="/admin/sessions/new" class="btn-primary">
+		<a href="/admin/sessions/new" class="btn-primary">
 			<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
 			</svg>
 			Nouvelle séance
-			</a>
-		{/if}
+		</a>
 	</div>
 
 	<!-- À venir -->
@@ -44,7 +42,7 @@
 		{:else}
 			<div class="card p-8 text-center">
 				<p class="text-primary/40 text-sm">Aucune séance planifiée.</p>
-				{#if data.permissions.recordRepairs}<a href="/admin/sessions/new" class="text-primary hover:underline text-sm mt-2 inline-block">Créer la prochaine séance</a>{/if}
+				<a href="/admin/sessions/new" class="text-primary hover:underline text-sm mt-2 inline-block">Créer la prochaine séance</a>
 			</div>
 		{/if}
 	</section>

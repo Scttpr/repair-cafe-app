@@ -1,14 +1,17 @@
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, asc, ilike, or, eq, sql, and, isNull, isNotNull } from 'drizzle-orm';
-import { canReadFinances } from '$lib/server/roles';
+import { assertAuthorized } from '$lib/server/guards';
+import { parsePositiveInt } from '$lib/params';
+import { effectiveMembershipEndSql } from '$lib/server/services/members';
+import { escapeLike } from '$lib/text';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
-	const financesReadable = locals.user ? canReadFinances(locals.user.role) : false;
+	assertAuthorized(locals.user);
 	const search = url.searchParams.get('q') || '';
 	const status = url.searchParams.get('status') || '';
-	const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+	const page = parsePositiveInt(url.searchParams.get('page'), 1);
 	const perPage = 25;
 	const offset = (page - 1) * perPage;
 	const showArchived = url.searchParams.get('archived') === '1';
@@ -17,11 +20,12 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	const conditions = [showArchived ? isNotNull(schema.members.deletedAt) : isNull(schema.members.deletedAt)];
 
 	if (search) {
+		const pattern = `%${escapeLike(search)}%`;
 		conditions.push(
 			or(
-				ilike(schema.members.firstname, `%${search}%`),
-				ilike(schema.members.lastname, `%${search}%`),
-				ilike(schema.members.email, `%${search}%`)
+				ilike(schema.members.firstname, pattern),
+				ilike(schema.members.lastname, pattern),
+				ilike(schema.members.email, pattern)
 			)!
 		);
 	}
@@ -49,9 +53,8 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 			phoneMobile: schema.members.phoneMobile,
 			status: schema.members.status,
 			role: schema.members.role,
-			membershipEndsAt: financesReadable
-				? schema.members.membershipEndsAt
-				: sql<string | null>`null`,
+			// Fin d'adhésion effective (fiche ou cotisations), pas la colonne brute.
+			membershipEndsAt: effectiveMembershipEndSql(),
 			town: schema.members.town,
 			deletedAt: schema.members.deletedAt
 		})

@@ -1,18 +1,36 @@
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, eq, sql } from 'drizzle-orm';
+import { assertAuthorized } from '$lib/server/guards';
+import { parsePositiveInt, parseYear } from '$lib/params';
+import { todayStr } from '$lib/dates';
+import { repairReferenceDate, repairReferenceYear } from '$lib/server/services/repairs';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
-	const year = parseInt(url.searchParams.get('year') || new Date().getFullYear().toString(), 10);
-	const result = url.searchParams.get('result') || '';
+const RESULTS = ['repaired', 'unrepairable', 'in_progress', 'abandoned', 'pending_parts'] as const;
+type RepairResult = (typeof RESULTS)[number];
 
-	const conditions = [
-		sql`extract(year from ${schema.repairs.createdAt}) = ${year}`
-	];
-	if (result && ['repaired', 'unrepairable', 'in_progress', 'abandoned', 'pending_parts'].includes(result)) {
-		conditions.push(eq(schema.repairs.result, result as 'repaired' | 'unrepairable' | 'in_progress' | 'abandoned' | 'pending_parts'));
+export const load: PageServerLoad = async ({ url, locals }) => {
+	assertAuthorized(locals.user);
+	const year = parseYear(url.searchParams.get('year'), Number(todayStr().slice(0, 4)));
+	const resultParam = url.searchParams.get('result') || '';
+	const result = (RESULTS as readonly string[]).includes(resultParam) ? (resultParam as RepairResult) : '';
+	const page = parsePositiveInt(url.searchParams.get('page'), 1);
+	const perPage = 50;
+	const offset = (page - 1) * perPage;
+
+	// L'année suit la date de séance (à défaut, la date de création).
+	const conditions = [sql`${repairReferenceYear} = ${year}`];
+	if (result) {
+		conditions.push(eq(schema.repairs.result, result));
 	}
+	const whereClause = sql`(${sql.join(conditions, sql` AND `)})`;
+
+	const [{ count: total }] = await db
+		.select({ count: sql<number>`count(*)::int` })
+		.from(schema.repairs)
+		.leftJoin(schema.sessions, eq(schema.repairs.sessionId, schema.sessions.id))
+		.where(whereClause);
 
 	const repairsList = await db
 		.select({
@@ -33,22 +51,24 @@ export const load: PageServerLoad = async ({ url }) => {
 		.from(schema.repairs)
 		.leftJoin(schema.members, eq(schema.repairs.memberId, schema.members.id))
 		.leftJoin(schema.sessions, eq(schema.repairs.sessionId, schema.sessions.id))
-		.where(sql`(${sql.join(conditions, sql` AND `)})`)
-		.orderBy(desc(schema.repairs.createdAt))
-		.limit(100);
+		.where(whereClause)
+		.orderBy(desc(repairReferenceDate), desc(schema.repairs.id))
+		.limit(perPage)
+		.offset(offset);
 
 	// Stats globales par année
 	const yearStats = await db
 		.select({
-			year: sql<number>`extract(year from ${schema.repairs.createdAt})::int`,
+			year: repairReferenceYear,
 			count: sql<number>`count(*)::int`,
 			repaired: sql<number>`count(*) filter (where ${schema.repairs.result} = 'repaired')::int`,
 			weight: sql<string>`coalesce(sum(${schema.repairs.weightKg}), 0)::text`,
 			co2: sql<string>`coalesce(sum(${schema.repairs.co2SavedKg}), 0)::text`
 		})
 		.from(schema.repairs)
-		.groupBy(sql`extract(year from ${schema.repairs.createdAt})`)
-		.orderBy(desc(sql`extract(year from ${schema.repairs.createdAt})`));
+		.leftJoin(schema.sessions, eq(schema.repairs.sessionId, schema.sessions.id))
+		.groupBy(repairReferenceYear)
+		.orderBy(desc(repairReferenceYear));
 
 	// Stats par catégorie (année sélectionnée)
 	const categoryStats = await db
@@ -57,12 +77,17 @@ export const load: PageServerLoad = async ({ url }) => {
 			count: sql<number>`count(*)::int`
 		})
 		.from(schema.repairs)
-		.where(sql`extract(year from ${schema.repairs.createdAt}) = ${year}`)
+		.leftJoin(schema.sessions, eq(schema.repairs.sessionId, schema.sessions.id))
+		.where(sql`${repairReferenceYear} = ${year}`)
 		.groupBy(schema.repairs.category)
 		.orderBy(desc(sql`count(*)`));
 
 	return {
 		repairs: repairsList,
+		total,
+		page,
+		perPage,
+		totalPages: Math.max(1, Math.ceil(total / perPage)),
 		yearStats: yearStats.map((y) => ({
 			year: y.year,
 			count: y.count,

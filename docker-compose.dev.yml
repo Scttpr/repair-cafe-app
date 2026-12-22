@@ -17,6 +17,8 @@ services:
       # Valeurs en dur (pas d'interpolation .env) : en dev l'app est toujours
       # jointe directement sur :5173, quel que soit le APP_URL du .env.
       APP_URL: http://localhost:5173
+      # Emails interceptés par le service mailpit (profil dev).
+      SMTP_HOST: mailpit
       ORIGIN: http://localhost:5173
     volumes:
       # Monte le code source pour le hot reload Vite.

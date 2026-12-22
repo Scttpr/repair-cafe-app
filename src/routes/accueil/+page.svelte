@@ -107,13 +107,12 @@
 	/**
 	 * Pré-remplit la cotisation avec le montant habituel de l'association
 	 * lorsque le scénario passe par l'étape cotisation (sans écraser une
-	 * valeur déjà saisie) ; réinitialise les déclarations financières pour
-	 * un membre à jour, qui ne voit pas cette étape.
+	 * valeur déjà saisie) ; réinitialise la cotisation d'un membre à jour, qui
+	 * ne voit pas cette étape (son don éventuel se déclare à l'étape objet).
 	 */
 	function applyCotisationDefault() {
 		if (branch === 'known_ok') {
 			fields.cotisationAmount = '';
-			fields.donAmount = '';
 		} else if (branch && !fields.cotisationAmount) {
 			fields.cotisationAmount = data.defaultCotisationAmount;
 		}
@@ -389,8 +388,10 @@
 					{#if fields.consentEmail}<input type="hidden" name="consentEmail" value="on" />{/if}
 					<input type="hidden" name="cotisationAmount" value={fields.cotisationAmount} />
 					<input type="hidden" name="cotisationPaymentMethod" value={fields.cotisationPaymentMethod} />
-					<input type="hidden" name="donAmount" value={fields.donAmount} />
-					<input type="hidden" name="donPaymentMethod" value={fields.donPaymentMethod} />
+					{#if branch !== 'known_ok'}
+						<input type="hidden" name="donAmount" value={fields.donAmount} />
+						<input type="hidden" name="donPaymentMethod" value={fields.donPaymentMethod} />
+					{/if}
 
 					<div>
 						<label for="objectDescription" class="label text-xs">Description <span class="text-accent">*</span></label>
@@ -424,6 +425,27 @@
 							bind:value={fields.breakageDescription}
 						></textarea>
 					</div>
+					{#if branch === 'known_ok'}
+						<div class="border-t border-lavender pt-4 space-y-3">
+							<div class="grid grid-cols-2 gap-4">
+								<div>
+									<label for="donAmount" class="label text-xs">Don (optionnel, €)</label>
+									<input id="donAmount" name="donAmount" inputmode="decimal" class="input" bind:value={fields.donAmount} placeholder="Ex : 5" />
+								</div>
+								<div>
+									<label for="donPaymentMethod" class="label text-xs">Moyen de paiement du don</label>
+									<select id="donPaymentMethod" name="donPaymentMethod" class="input" bind:value={fields.donPaymentMethod}>
+										{#each paymentMethods as method}
+											<option value={method.value}>{method.label}</option>
+										{/each}
+									</select>
+								</div>
+							</div>
+							<p class="text-xs text-primary/40">
+								Facultatif : un don ouvre droit à un reçu fiscal, établi par l'accueil après encaissement.
+							</p>
+						</div>
+					{/if}
 					<div class="flex gap-3">
 						<button type="button" class="btn-outline" onclick={goBack}>Retour</button>
 						<button type="submit" class="btn-primary flex-1 text-base py-3" disabled={loading}>

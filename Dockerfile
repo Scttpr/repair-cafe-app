@@ -23,6 +23,11 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci
 COPY . .
+# Utilisateur non privilégié (uid 1000, fourni par l'image node). Les tâches
+# d'exploitation (drizzle-kit migrate, seed, import) n'écrivent que dans /app
+# (caches éventuels) : on lui donne donc /app.
+RUN chown -R node:node /app
+USER node
 CMD ["npm", "run", "db:migrate"]
 
 # --- Development (hot reload) ---

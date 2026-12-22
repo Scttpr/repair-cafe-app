@@ -3,7 +3,6 @@ import { and, eq, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { assertAuthorized, authorize } from '$lib/server/guards';
-import { canRecordRepairs } from '$lib/server/roles';
 import { getSetting } from '$lib/server/services/settings';
 import { sessionSchema } from '$lib/validation';
 import { isoDate } from '$lib/dates';
@@ -11,7 +10,7 @@ import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
-	assertAuthorized(locals.user, canRecordRepairs);
+	assertAuthorized(locals.user);
 	const now = new Date();
 	const dayOfWeek = now.getDay();
 	const daysUntilSaturday = (6 - dayOfWeek + 7) % 7 || 7;
@@ -33,7 +32,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const formData = await request.formData();

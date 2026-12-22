@@ -1,4 +1,6 @@
 import { dev } from '$app/environment';
+// Valide la configuration (SMTP_HOST obligatoire en production) dès le démarrage.
+import '$lib/server/config';
 import {
 	encodeBase32LowerCaseNoPadding,
 	encodeHexLowerCase
@@ -10,7 +12,8 @@ import * as schema from '$lib/server/db/schema';
 import type { RequestEvent } from '@sveltejs/kit';
 
 const DAY_IN_MS = 1000 * 60 * 60 * 24;
-const SESSION_DURATION = DAY_IN_MS * 30; // 30 jours
+/** Durée de vie d'une session (et du cookie associé). */
+export const SESSION_DURATION = DAY_IN_MS * 30; // 30 jours
 const MAGIC_LINK_DURATION = 1000 * 60 * 15; // 15 minutes
 
 // ---------------------------------------------------------------------------
@@ -114,15 +117,18 @@ export async function createMagicLink(email: string, userId: number | null): Pro
 	const token = generateMagicLinkToken();
 	const tokenHash = encodeHexLowerCase(sha256(new TextEncoder().encode(token)));
 	const expiresAt = new Date(Date.now() + MAGIC_LINK_DURATION);
+	const normalizedEmail = email.trim().toLowerCase();
 
 	// Invalider les anciens tokens non utilisés pour cet email
 	await db
 		.update(schema.magicLinks)
 		.set({ usedAt: new Date() })
-		.where(and(eq(schema.magicLinks.email, email), isNull(schema.magicLinks.usedAt)));
+		.where(
+			and(eq(schema.magicLinks.email, normalizedEmail), isNull(schema.magicLinks.usedAt))
+		);
 
 	await db.insert(schema.magicLinks).values({
-		email: email.toLowerCase(),
+		email: normalizedEmail,
 		tokenHash,
 		userId,
 		expiresAt
@@ -131,10 +137,14 @@ export async function createMagicLink(email: string, userId: number | null): Pro
 	return token;
 }
 
-export async function validateMagicLink(token: string) {
+/**
+ * Vérifie qu'un lien magique est valide (existant, non expiré, non utilisé)
+ * SANS le consommer : sert à la page de confirmation, que les scanners de
+ * liens des messageries peuvent ouvrir sans invalider la connexion.
+ */
+export async function peekMagicLink(token: string) {
 	const tokenHash = encodeHexLowerCase(sha256(new TextEncoder().encode(token)));
-
-	const result = await db
+	const [magicLink] = await db
 		.select()
 		.from(schema.magicLinks)
 		.where(
@@ -145,35 +155,26 @@ export async function validateMagicLink(token: string) {
 			)
 		)
 		.limit(1);
-
-	if (result.length < 1) {
-		return null;
-	}
-
-	const magicLink = result[0];
-
-	// Marquer comme utilisé
-	await db
-		.update(schema.magicLinks)
-		.set({ usedAt: new Date() })
-		.where(eq(schema.magicLinks.id, magicLink.id));
-
-	return magicLink;
+	return magicLink ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Authorization helpers — implémentés dans roles.ts (module pur, testé)
-// ---------------------------------------------------------------------------
+/** Valide ET consomme un lien magique (usage unique). */
+export async function validateMagicLink(token: string) {
+	const tokenHash = encodeHexLowerCase(sha256(new TextEncoder().encode(token)));
 
-export {
-	type Role,
-	ROLES,
-	isRole,
-	hasRole,
-	canManageMembers,
-	canManageFinances,
-	canReadFinances,
-	canManageSettings,
-	canRecordRepairs,
-	canDelete
-} from './roles';
+	// Consommation atomique : deux soumissions simultanées ne peuvent pas
+	// toutes deux obtenir le lien (le second UPDATE ne trouve plus usedAt null).
+	const [magicLink] = await db
+		.update(schema.magicLinks)
+		.set({ usedAt: new Date() })
+		.where(
+			and(
+				eq(schema.magicLinks.tokenHash, tokenHash),
+				gt(schema.magicLinks.expiresAt, new Date()),
+				isNull(schema.magicLinks.usedAt)
+			)
+		)
+		.returning();
+
+	return magicLink ?? null;
+}

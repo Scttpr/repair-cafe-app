@@ -1,14 +1,14 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { assertAuthorized } from '$lib/server/guards';
-import { canRecordRepairs } from '$lib/server/roles';
 import { clientIp, rateLimiter } from '$lib/server/rate-limit';
+import { APP_URL } from '$lib/server/config';
 import type { Actions, PageServerLoad } from './$types';
 
 const tokenSchema = z.string().regex(/^[a-z2-7]{52}$/, 'Token QR invalide');
 
 export const load: PageServerLoad = async ({ locals }) => {
-	assertAuthorized(locals.user, canRecordRepairs);
+	assertAuthorized(locals.user);
 	return {};
 };
 
@@ -17,7 +17,7 @@ function extractToken(input: string): string | null {
 	if (tokenSchema.safeParse(value).success) return value;
 
 	try {
-		const appUrl = new URL(process.env.APP_URL || 'http://localhost:3000');
+		const appUrl = new URL(APP_URL);
 		const url = new URL(value, appUrl);
 		if (url.origin !== appUrl.origin) return null;
 		const match = url.pathname.match(/^\/admin\/arrivals\/([a-z2-7]{52})\/?$/);
@@ -29,7 +29,7 @@ function extractToken(input: string): string | null {
 
 export const actions: Actions = {
 	default: async ({ request, locals, getClientAddress }) => {
-		assertAuthorized(locals.user, canRecordRepairs);
+		assertAuthorized(locals.user);
 		if (!rateLimiter.allow(`arrival:scan:${clientIp(getClientAddress)}`, 60, 10 * 60 * 1000)) {
 			return fail(429, { error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
 		}

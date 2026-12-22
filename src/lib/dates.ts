@@ -14,7 +14,7 @@ const DEFAULT_TIMEZONE = 'Europe/Paris';
  * `process` n'existe pas : le défaut s'applique (todayStr n'y est de toute
  * façon pas utilisé, seul isoDate y est importé).
  */
-function appTimezone(): string {
+export function appTimezone(): string {
 	if (typeof process === 'undefined') return DEFAULT_TIMEZONE;
 	return process.env.APP_TIMEZONE || DEFAULT_TIMEZONE;
 }
@@ -78,5 +78,12 @@ export function addMonths(dateStr: string, months: number): string {
 	d.setUTCMonth(d.getUTCMonth() + months);
 	const daysInMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
 	d.setUTCDate(Math.min(day, daysInMonth));
+	return d.toISOString().split('T')[0];
+}
+
+/** Ajoute des jours à une date ISO (calcul calendaire pur, indépendant du fuseau). */
+export function addDays(dateStr: string, days: number): string {
+	const d = new Date(`${dateStr}T00:00:00Z`);
+	d.setUTCDate(d.getUTCDate() + days);
 	return d.toISOString().split('T')[0];
 }

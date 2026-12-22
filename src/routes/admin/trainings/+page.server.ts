@@ -2,11 +2,13 @@ import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, asc, eq, sql } from 'drizzle-orm';
 import { todayStr } from '$lib/dates';
+import { assertAuthorized } from '$lib/server/guards';
 import type { PageServerLoad } from './$types';
 
 const registeredCount = sql<number>`(SELECT count(*)::int FROM ${schema.attendances} WHERE ${schema.attendances.sessionId} = ${schema.sessions.id})`;
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
+	assertAuthorized(locals.user);
 	const today = todayStr();
 
 	// Formations à venir avec nombre d'inscrits

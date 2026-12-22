@@ -1,115 +1,67 @@
 import { describe, it, expect } from 'vitest';
-import { authorize, assertAuthorized } from './guards';
-import {
-	canManageMembers,
-	canManageFinances,
-	canManageSettings,
-	canRecordRepairs,
-	canModerateSessions,
-	canDelete
-} from './roles';
+import { authorize, assertAuthorized, isAuthorized } from './guards';
 import type { User } from '$lib/server/db/schema';
 
-// Fabrique un utilisateur factice avec le rôle donné
-function makeUser(role: 'admin' | 'treasurer' | 'volunteer' | 'viewer'): User {
+// Fabrique un utilisateur factice
+function makeUser(active = true): User {
 	return {
 		id: 1,
 		email: 'test@example.fr',
 		name: 'Test',
-		role,
 		memberId: null,
-		active: true,
+		active,
 		createdAt: new Date(),
 		updatedAt: new Date()
 	};
 }
 
+describe('isAuthorized', () => {
+	it('accepte un utilisateur actif', () => {
+		expect(isAuthorized(makeUser())).toBe(true);
+	});
+
+	it('refuse un utilisateur absent ou désactivé', () => {
+		expect(isAuthorized(null)).toBe(false);
+		expect(isAuthorized(undefined)).toBe(false);
+		expect(isAuthorized(makeUser(false))).toBe(false);
+	});
+});
+
 describe('authorize', () => {
-	it('retourne null quand utilisateur absent et prédicat non requis', () => {
-		// Si user est null, authorize retourne toujours une 403 quel que soit le prédicat
-		const result = authorize(null, () => true);
-		expect(result).not.toBeNull();
-		expect(result?.status).toBe(403);
-	});
-
 	it('retourne une 403 quand user est null', () => {
-		const result = authorize(null, canManageMembers);
-		expect(result).not.toBeNull();
+		const result = authorize(null);
 		expect(result?.status).toBe(403);
-		if (result) {
-			expect(result.data).toEqual({ error: 'Droits insuffisants' });
-		}
+		expect(result?.data).toEqual({ error: 'Accès réservé au bureau' });
 	});
 
-	it('retourne null quand le rôle satisfait le prédicat', () => {
-		expect(authorize(makeUser('admin'), canManageSettings)).toBeNull();
-		expect(authorize(makeUser('treasurer'), canManageMembers)).toBeNull();
-		expect(authorize(makeUser('volunteer'), canRecordRepairs)).toBeNull();
-		expect(authorize(makeUser('viewer'), (r) => r === 'viewer')).toBeNull();
+	it('retourne une 403 pour un compte désactivé', () => {
+		expect(authorize(makeUser(false))?.status).toBe(403);
 	});
 
-	it('retourne une 403 quand le rôle ne satisfait pas le prédicat', () => {
-		const result = authorize(makeUser('viewer'), canManageMembers);
-		expect(result).not.toBeNull();
-		expect(result?.status).toBe(403);
+	it('retourne null pour un utilisateur actif', () => {
+		expect(authorize(makeUser())).toBeNull();
 	});
 
 	it('utilise le message personnalisé si fourni', () => {
-		const result = authorize(makeUser('viewer'), canDelete, 'Suppression réservée admin');
-		expect(result?.status).toBe(403);
-		if (result) {
-			expect(result.data).toEqual({ error: 'Suppression réservée admin' });
-		}
-	});
-
-	it('matrice complète : chaque rôle × chaque permission métier', () => {
-		const roles = ['admin', 'treasurer', 'volunteer', 'viewer'] as const;
-		const permissions = [
-			{ name: 'canManageMembers', fn: canManageMembers, allowed: ['admin', 'treasurer'] },
-			{ name: 'canManageFinances', fn: canManageFinances, allowed: ['admin', 'treasurer'] },
-			{ name: 'canManageSettings', fn: canManageSettings, allowed: ['admin'] },
-			{ name: 'canRecordRepairs', fn: canRecordRepairs, allowed: ['admin', 'treasurer', 'volunteer'] },
-			{ name: 'canModerateSessions', fn: canModerateSessions, allowed: ['admin', 'treasurer'] },
-			{ name: 'canDelete', fn: canDelete, allowed: ['admin'] }
-		];
-
-		for (const perm of permissions) {
-			for (const role of roles) {
-				const result = authorize(makeUser(role), perm.fn);
-				const shouldAllow = perm.allowed.includes(role);
-				if (shouldAllow) {
-					expect(result, `${perm.name} devrait autoriser ${role}`).toBeNull();
-				} else {
-					expect(result, `${perm.name} devrait refuser ${role}`).not.toBeNull();
-					expect(result?.status).toBe(403);
-				}
-			}
-		}
+		const result = authorize(null, 'Connexion requise');
+		expect(result?.data).toEqual({ error: 'Connexion requise' });
 	});
 });
 
 describe('assertAuthorized', () => {
-	it('ne lève pas d\'erreur quand autorisé', () => {
-		expect(() => assertAuthorized(makeUser('admin'), canManageSettings)).not.toThrow();
-		expect(() => assertAuthorized(makeUser('treasurer'), canManageFinances)).not.toThrow();
+	it("ne lève pas d'erreur pour un utilisateur actif", () => {
+		expect(() => assertAuthorized(makeUser())).not.toThrow();
 	});
 
-	it('lève une erreur 403 quand user est null', () => {
-		expect(() => assertAuthorized(null, canManageMembers)).toThrow();
-	});
-
-	it('lève une erreur 403 quand le rôle est insuffisant', () => {
-		expect(() => assertAuthorized(makeUser('viewer'), canDelete)).toThrow();
-		expect(() => assertAuthorized(makeUser('volunteer'), canManageSettings)).toThrow();
-	});
-
-	it('utilise le message personnalisé', () => {
-		try {
-			assertAuthorized(makeUser('viewer'), canDelete, 'Action interdite');
-			expect.fail('devrait avoir levé une erreur');
-		} catch (e: any) {
-			expect(e.status).toBe(403);
-			expect(e.body?.message).toBe('Action interdite');
+	it('lève une erreur 403 quand user est null ou désactivé', () => {
+		for (const user of [null, makeUser(false)]) {
+			try {
+				assertAuthorized(user);
+				expect.fail('devrait avoir levé une erreur');
+			} catch (e: any) {
+				expect(e.status).toBe(403);
+				expect(e.body?.message).toBe('Accès réservé au bureau');
+			}
 		}
 	});
 });

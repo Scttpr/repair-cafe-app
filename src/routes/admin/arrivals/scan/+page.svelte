@@ -82,13 +82,17 @@
 	<div>
 		<a href="/admin" class="text-sm text-primary/60 hover:text-primary">← Tableau de bord</a>
 		<h1 class="text-2xl font-black text-primary mt-1">Valider une demande d'accueil</h1>
-		<p class="text-sm text-primary/60 mt-2">Scan réservé aux bénévoles, trésoriers et administrateurs authentifiés.</p>
+		<p class="text-sm text-primary/60 mt-2">
+			Scan réservé aux membres du bureau connectés. QR code perdu ou caméra indisponible ?
+			<a href="/admin/arrivals" class="underline">Retrouvez la demande dans la liste des demandes d'accueil</a>.
+		</p>
 	</div>
 
 	<section class="card p-6 space-y-4">
 		<h2 class="text-lg font-black text-primary">1. Scanner le QR code du visiteur</h2>
 		<p class="text-sm text-primary/70">
 			Utilisez l'appareil photo de votre appareil authentifié pour ouvrir le lien du QR code.
+			Si le scan intégré n'est pas disponible (Safari, Firefox), l'appareil photo natif du téléphone ouvre le QR code directement.
 			Si la connexion est demandée, utilisez votre magic link : vous reviendrez automatiquement à cette demande.
 		</p>
 		<div class="rounded-lg bg-lavender-light px-4 py-3 text-sm text-primary/70">
@@ -121,7 +125,7 @@
 		<h2 class="text-lg font-black text-primary">2. Vérifier avec le visiteur</h2>
 		<ol class="list-decimal list-inside space-y-2 text-sm text-primary/70">
 			<li>Comparez l'identité, l'email, l'adresse et l'objet déclarés.</li>
-			<li>Confirmez uniquement les règlements réellement encaissés. Les trésoriers et administrateurs sont requis pour les opérations financières.</li>
+			<li>Confirmez uniquement les règlements réellement encaissés.</li>
 			<li>Choisissez la séance et la table, puis validez. Le QR code devient inutilisable pour toute nouvelle écriture.</li>
 		</ol>
 	</section>

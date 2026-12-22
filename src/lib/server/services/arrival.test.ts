@@ -22,7 +22,9 @@ vi.mock('$lib/server/db', async () => {
 
 import {
 	createArrivalRequest,
+	getArrivalRequest,
 	getArrivalRequestByToken,
+	listArrivalRequests,
 	lookupArrivalEmail,
 	presentArrivalRequest,
 	validateArrivalRequest,
@@ -30,7 +32,6 @@ import {
 	expirePendingArrivalRequests
 } from './accueil';
 import { hashOpaqueToken } from '$lib/server/tokens';
-import type { Role } from '$lib/server/roles';
 import { todayStr, addMonths } from '$lib/dates';
 import type { AccueilInput, ArrivalValidationInput } from '$lib/validation';
 
@@ -52,7 +53,6 @@ async function createUser(overrides: Partial<typeof schema.users.$inferInsert> =
 		.values({
 			email: 'equipe@example.fr',
 			name: 'Équipe Accueil',
-			role: 'treasurer',
 			...overrides
 		})
 		.returning();
@@ -114,8 +114,8 @@ function expectNoBusinessWrites(counts: Awaited<ReturnType<typeof countBusinessW
 }
 
 /** Acteur authentifié tel que attendu par les services d'accueil. */
-function actorFor(user: typeof schema.users.$inferSelect): { id: number; role: Role } {
-	return { id: user.id, role: user.role };
+function actorFor(user: typeof schema.users.$inferSelect): { id: number } {
+	return { id: user.id };
 }
 
 function validAccueilInput(overrides: Partial<AccueilInput> = {}): AccueilInput {
@@ -462,132 +462,51 @@ describe('getArrivalRequestByToken', () => {
 });
 
 describe('presentArrivalRequest — filtrage du payload navigateur', () => {
-	it('retire les secrets et toutes les données financières pour un volunteer', async () => {
+	it('retire les secrets et conserve les déclarations financières', async () => {
 		const { created } = await setupPendingRequest({
 			cotisationAmount: 10,
 			cotisationPaymentMethod: 'especes',
 			donAmount: 5,
-			donPaymentMethod: 'carte',
-			donAddress: '1 rue du Test',
-			donZip: '75001',
-			donTown: 'Paris'
+			donPaymentMethod: 'carte'
 		});
+		// L'adresse du reçu n'est plus collectée par le formulaire public : la
+		// colonne reste disponible pour la validation par l'équipe.
+		await testDb
+			.update(schema.arrivalRequests)
+			.set({ donAddress: '1 rue du Test', donZip: '75001', donTown: 'Paris' })
+			.where(eq(schema.arrivalRequests.id, created.requestId));
 		const row = await getRequestRow(created.requestId);
 
-		const view = presentArrivalRequest(row, false);
+		const view = presentArrivalRequest(row);
 
 		expect(view).not.toHaveProperty('tokenHash');
 		expect(view).not.toHaveProperty('clientRequestId');
 		expect(view).toMatchObject({
 			email: 'marie@example.fr',
-			cotisationAmount: null,
-			cotisationPaymentMethod: null,
-			donAmount: null,
-			donPaymentMethod: null,
-			donAddress: null,
-			donZip: null,
-			donTown: null
-		});
-	});
-
-	it('conserve les finances pour un trésorier sans jamais exposer les secrets', async () => {
-		const { created } = await setupPendingRequest({
-			cotisationAmount: 10,
-			donAmount: 5,
-			donAddress: '1 rue du Test'
-		});
-		const row = await getRequestRow(created.requestId);
-
-		const view = presentArrivalRequest(row, true);
-
-		expect(view).toMatchObject({
 			cotisationAmount: '10.00',
+			cotisationPaymentMethod: 'especes',
 			donAmount: '5.00',
-			donAddress: '1 rue du Test'
+			donPaymentMethod: 'carte',
+			donAddress: '1 rue du Test',
+			donZip: '75001',
+			donTown: 'Paris'
 		});
-		expect(view).not.toHaveProperty('tokenHash');
-		expect(view).not.toHaveProperty('clientRequestId');
 	});
 });
 
 // ---------------------------------------------------------------------------
-// validateArrivalRequest — habilitations
+// validateArrivalRequest — membre existant
 // ---------------------------------------------------------------------------
 
-describe('validateArrivalRequest — habilitations', () => {
-	it('refuse un acteur viewer (403) sans écritures', async () => {
-		const viewer = await createUser({ email: 'viewer@example.fr', role: 'viewer' });
-		const { session, table, created } = await setupPendingRequest();
+describe('validateArrivalRequest — membre existant', () => {
 
-		const result = await validateArrivalRequest(
-			created.token,
-			validValidationInput({ sessionId: session.id, tableId: table.id }),
-			actorFor(viewer)
-		);
-
-		expect(result.ok).toBe(false);
-		if (!result.ok) {
-			expect(result.status).toBe(403);
-			expect(result.error).toContain('Droits insuffisants');
-		}
-		expectNoBusinessWrites(await countBusinessWrites());
-		expect((await getRequestRow(created.requestId)).status).toBe('pending');
-	});
-
-	it('interdit à un volunteer de valider une opération financière (403)', async () => {
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
-		const { session, table, created } = await setupPendingRequest();
-
-		const result = await validateArrivalRequest(
-			created.token,
-			validValidationInput({
-				sessionId: session.id,
-				tableId: table.id,
-				cotisationAmount: 10
-			}),
-			actorFor(volunteer)
-		);
-
-		expect(result.ok).toBe(false);
-		if (!result.ok) {
-			expect(result.status).toBe(403);
-			expect(result.error).toContain('trésorier');
-		}
-		expectNoBusinessWrites(await countBusinessWrites());
-		expect((await getRequestRow(created.requestId)).status).toBe('pending');
-	});
-
-	it('interdit à un volunteer de valider un don seul (403)', async () => {
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
-		const { session, table, created } = await setupPendingRequest();
-
-		const result = await validateArrivalRequest(
-			created.token,
-			validValidationInput({
-				sessionId: session.id,
-				tableId: table.id,
-				donAmount: 20,
-				donAddress: '1 rue de la Paix',
-				donZip: '69000',
-				donTown: 'Lyon'
-			}),
-			actorFor(volunteer)
-		);
-
-		expect(result.ok).toBe(false);
-		if (!result.ok) {
-			expect(result.status).toBe(403);
-		}
-		expectNoBusinessWrites(await countBusinessWrites());
-	});
-
-	it('accepte un volunteer sans opération financière (membre existant à jour)', async () => {
+	it('valide sans opération financière (membre existant à jour)', async () => {
 		const existing = await createMember({
 			email: 'jean@example.fr',
 			lastname: 'DUPONT',
 			membershipEndsAt: '2099-12-31' // cotisation à jour : rien à encaisser
 		});
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest({
 			firstname: 'Jean',
 			lastname: 'DUPONT',
@@ -603,7 +522,7 @@ describe('validateArrivalRequest — habilitations', () => {
 				lastname: 'DUPONT',
 				email: 'jean@example.fr'
 			}),
-			actorFor(volunteer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(true);
@@ -622,12 +541,12 @@ describe('validateArrivalRequest — habilitations', () => {
 });
 
 // ---------------------------------------------------------------------------
-// validateArrivalRequest — validation complète par un trésorier
+// validateArrivalRequest — validation complète par un membre du bureau
 // ---------------------------------------------------------------------------
 
-describe('validateArrivalRequest — validation treasurer complète', () => {
+describe('validateArrivalRequest — validation complète', () => {
 	it('crée membre + cotisation + don + réparation + présence + table et audite', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 		const today = todayStr();
 		const endDate = addMonths(today, 12);
@@ -647,7 +566,7 @@ describe('validateArrivalRequest — validation treasurer complète', () => {
 				donZip: '69007',
 				donTown: 'Lyon'
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(true);
@@ -713,7 +632,7 @@ describe('validateArrivalRequest — validation treasurer complète', () => {
 		expect(row.donationId).toBe(result.donationId);
 		expect(row.tableId).toBe(table.id);
 		expect(row.sessionId).toBe(session.id);
-		expect(row.validatedByUserId).toBe(treasurer.id);
+		expect(row.validatedByUserId).toBe(staff.id);
 		expect(row.validatedAt).not.toBeNull();
 
 		// Journal d'audit.
@@ -722,7 +641,7 @@ describe('validateArrivalRequest — validation treasurer complète', () => {
 		expect(audits[0].action).toBe('arrival.validated');
 		expect(audits[0].entityType).toBe('arrival_request');
 		expect(audits[0].entityId).toBe(String(created.requestId));
-		expect(audits[0].actorUserId).toBe(treasurer.id);
+		expect(audits[0].actorUserId).toBe(staff.id);
 	});
 });
 
@@ -732,7 +651,7 @@ describe('validateArrivalRequest — validation treasurer complète', () => {
 
 describe('validateArrivalRequest — règles métier et rollback', () => {
 	it("refuse une table appartenant à une autre séance (400) sans écritures", async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, created } = await setupPendingRequest();
 		const otherSession = await createSession({ startTime: '14:00' });
 		const otherTable = await createTable(otherSession.id, "Table de l'autre séance");
@@ -744,7 +663,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 				tableId: otherTable.id, // table d'une AUTRE séance
 				cotisationAmount: 10
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -760,13 +679,13 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 	});
 
 	it('refuse une séance inexistante (404)', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { table, created } = await setupPendingRequest();
 
 		const result = await validateArrivalRequest(
 			created.token,
 			validValidationInput({ sessionId: 9999, tableId: table.id }),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -778,13 +697,13 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 	});
 
 	it('refuse un token inconnu (404)', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table } = await setupPendingRequest();
 
 		const result = await validateArrivalRequest(
 			'token-inexistant',
 			validValidationInput({ sessionId: session.id, tableId: table.id }),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -796,7 +715,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 
 	it("refuse un email connu associé à un autre nom (409) sans écritures", async () => {
 		await createMember({ email: 'jean@example.fr', lastname: 'DUPONT' });
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest({
 			email: 'jean@example.fr',
 			lastname: 'DURAND'
@@ -812,7 +731,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 				email: 'jean@example.fr',
 				cotisationAmount: 10
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -829,14 +748,14 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 	});
 
 	it('exige une cotisation pour un nouveau membre (400) avec rollback', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 
 		const result = await validateArrivalRequest(
 			created.token,
 			validValidationInput({ sessionId: session.id, tableId: table.id }),
 			// pas de cotisationAmount alors que le membre est nouveau
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -851,7 +770,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 	});
 
 	it('refuse un don sans adresse complète (400) et annule aussi la cotisation', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 
 		const result = await validateArrivalRequest(
@@ -862,7 +781,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 				cotisationAmount: 10, // cotisation OK…
 				donAmount: 50 // …mais don sans aucune adresse → erreur en cours de transaction
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -878,7 +797,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 	});
 
 	it('refuse une demande déjà validée (409)', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 		const input = validValidationInput({
 			sessionId: session.id,
@@ -886,10 +805,10 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 			cotisationAmount: 10
 		});
 
-		const first = await validateArrivalRequest(created.token, input, actorFor(treasurer));
+		const first = await validateArrivalRequest(created.token, input, actorFor(staff));
 		expect(first.ok).toBe(true);
 
-		const second = await validateArrivalRequest(created.token, input, actorFor(treasurer));
+		const second = await validateArrivalRequest(created.token, input, actorFor(staff));
 		expect(second.ok).toBe(false);
 		if (!second.ok) {
 			expect(second.status).toBe(409);
@@ -904,7 +823,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 	});
 
 	it('refuse une demande expirée (410) sans écritures', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 		await testDb
 			.update(schema.arrivalRequests)
@@ -918,7 +837,7 @@ describe('validateArrivalRequest — règles métier et rollback', () => {
 				tableId: table.id,
 				cotisationAmount: 10
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -941,7 +860,7 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 			lastname: 'MARTIN',
 			membershipEndsAt: '2099-12-31'
 		});
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest({
 			email: 'ancien@example.fr',
 			lastname: 'Martin'
@@ -955,7 +874,7 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 				email: 'nouveau@example.fr',
 				lastname: 'Martin'
 			}),
-			actorFor(volunteer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(true);
@@ -968,7 +887,7 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 	it('refuse une correction vers le email d’une autre fiche sans écritures', async () => {
 		await createMember({ email: 'ancien@example.fr', lastname: 'MARTIN' });
 		await createMember({ email: 'autre@example.fr', lastname: 'MARTIN' });
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest({
 			email: 'ancien@example.fr',
 			lastname: 'Martin'
@@ -983,7 +902,7 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 				lastname: 'Martin',
 				cotisationAmount: 10
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -993,42 +912,20 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 		expect(await countTable(schema.repairs)).toBe(0);
 	});
 
-	it('ne réactive pas une fiche archivée pour un volunteer', async () => {
-		await createMember({
-			email: 'marie@example.fr',
-			lastname: 'MARTIN',
-			membershipEndsAt: '2099-12-31',
-			deletedAt: new Date()
-		});
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
-		const { session, table, created } = await setupPendingRequest();
-
-		const result = await validateArrivalRequest(
-			created.token,
-			validValidationInput({ sessionId: session.id, tableId: table.id }),
-			actorFor(volunteer)
-		);
-
-		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.status).toBe(409);
-		expect(await countTable(schema.repairs)).toBe(0);
-		expect((await getRequestRow(created.requestId)).status).toBe('pending');
-	});
-
-	it('permet à un treasurer de réactiver explicitement une fiche archivée', async () => {
+	it('réactive une fiche archivée lors de la validation', async () => {
 		const existing = await createMember({
 			email: 'marie@example.fr',
 			lastname: 'MARTIN',
 			membershipEndsAt: '2099-12-31',
 			deletedAt: new Date()
 		});
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 
 		const result = await validateArrivalRequest(
 			created.token,
 			validValidationInput({ sessionId: session.id, tableId: table.id }),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(true);
@@ -1039,41 +936,40 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 		expect(member.deletedAt).toBeNull();
 	});
 
-	it('exige un treasurer même si le volunteer efface un montant déclaré', async () => {
+	it("n'enregistre aucun encaissement si l'accueil efface un montant déclaré", async () => {
 		await createMember({
 			email: 'marie@example.fr',
 			lastname: 'MARTIN',
 			membershipEndsAt: '2099-12-31'
 		});
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest({ cotisationAmount: 10 });
 
 		const result = await validateArrivalRequest(
 			created.token,
 			validValidationInput({ sessionId: session.id, tableId: table.id }),
-			actorFor(volunteer)
+			actorFor(staff)
 		);
 
-		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.status).toBe(403);
+		expect(result.ok).toBe(true);
 		expect(await countTable(schema.memberships)).toBe(0);
 	});
 
-	it('refuse à un volunteer un nouveau profil sans cotisation avec 403, pas 400', async () => {
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
+	it('refuse un nouveau profil sans cotisation confirmée (400)', async () => {
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 		const result = await validateArrivalRequest(
 			created.token,
 			validValidationInput({ sessionId: session.id, tableId: table.id }),
-			actorFor(volunteer)
+			actorFor(staff)
 		);
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.status).toBe(403);
+		if (!result.ok) expect(result.status).toBe(400);
 		expectNoBusinessWrites(await countBusinessWrites());
 	});
 
 	it('ne valide qu’une fois un même QR traité concurremment', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 		const input = validValidationInput({
 			sessionId: session.id,
@@ -1082,8 +978,8 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 		});
 
 		const results = await Promise.all([
-			validateArrivalRequest(created.token, input, actorFor(treasurer)),
-			validateArrivalRequest(created.token, input, actorFor(treasurer))
+			validateArrivalRequest(created.token, input, actorFor(staff)),
+			validateArrivalRequest(created.token, input, actorFor(staff))
 		]);
 
 		expect(results.filter((result) => result.ok)).toHaveLength(1);
@@ -1101,7 +997,7 @@ describe('validateArrivalRequest — identité corrigée par le staff', () => {
 
 describe('rejectArrivalRequest', () => {
 	it('refuse la demande sans écritures métier et audite le refus', async () => {
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { created } = await setupPendingRequest({
 			cotisationAmount: 10,
 			donAmount: 5
@@ -1110,7 +1006,7 @@ describe('rejectArrivalRequest', () => {
 		const result = await rejectArrivalRequest(
 			created.token,
 			'Demande en double avec une inscription en ligne',
-			actorFor(volunteer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(true);
@@ -1118,7 +1014,7 @@ describe('rejectArrivalRequest', () => {
 		const row = await getRequestRow(created.requestId);
 		expect(row.status).toBe('rejected');
 		expect(row.rejectionReason).toBe('Demande en double avec une inscription en ligne');
-		expect(row.validatedByUserId).toBe(volunteer.id);
+		expect(row.validatedByUserId).toBe(staff.id);
 		expect(row.validatedAt).not.toBeNull();
 
 		// Aucun membre, cotisation, don, réparation ou présence créé.
@@ -1129,29 +1025,15 @@ describe('rejectArrivalRequest', () => {
 		expect(audits[0].action).toBe('arrival.rejected');
 		expect(audits[0].entityType).toBe('arrival_request');
 		expect(audits[0].entityId).toBe(String(created.requestId));
-		expect(audits[0].actorUserId).toBe(volunteer.id);
-	});
-
-	it('refuse un acteur viewer (403)', async () => {
-		const viewer = await createUser({ email: 'viewer@example.fr', role: 'viewer' });
-		const { created } = await setupPendingRequest();
-
-		const result = await rejectArrivalRequest(created.token, 'Motif valable', actorFor(viewer));
-
-		expect(result.ok).toBe(false);
-		if (!result.ok) {
-			expect(result.status).toBe(403);
-		}
-		expect((await getRequestRow(created.requestId)).status).toBe('pending');
-		expect(await countTable(schema.auditLogs)).toBe(0);
+		expect(audits[0].actorUserId).toBe(staff.id);
 	});
 
 	it('refuse un token inconnu (404)', async () => {
-		const volunteer = await createUser({ email: 'benevole@example.fr', role: 'volunteer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const result = await rejectArrivalRequest(
 			'token-inexistant',
 			'Motif valable',
-			actorFor(volunteer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -1162,7 +1044,7 @@ describe('rejectArrivalRequest', () => {
 	});
 
 	it('refuse une demande déjà validée (409)', async () => {
-		const treasurer = await createUser({ email: 'tresorier@example.fr', role: 'treasurer' });
+		const staff = await createUser({ email: 'bureau@example.fr' });
 		const { session, table, created } = await setupPendingRequest();
 		const validated = await validateArrivalRequest(
 			created.token,
@@ -1171,14 +1053,14 @@ describe('rejectArrivalRequest', () => {
 				tableId: table.id,
 				cotisationAmount: 10
 			}),
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 		expect(validated.ok).toBe(true);
 
 		const result = await rejectArrivalRequest(
 			created.token,
 			'Tentative de refus après validation',
-			actorFor(treasurer)
+			actorFor(staff)
 		);
 
 		expect(result.ok).toBe(false);
@@ -1212,5 +1094,130 @@ describe('expirePendingArrivalRequests', () => {
 		expect(expiredCount).toBe(1);
 		expect((await getRequestRow(stale.requestId)).status).toBe('expired');
 		expect((await getRequestRow(fresh.requestId)).status).toBe('pending');
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Accès par identifiant (liste admin) et don d'un membre à jour
+// ---------------------------------------------------------------------------
+
+describe('accès à une demande par identifiant', () => {
+	it('retrouve, valide puis refuse une demande par id comme par token', async () => {
+		const staff = await createUser({ email: 'bureau@example.fr' });
+		const { session, table, created } = await setupPendingRequest();
+
+		const byId = await getArrivalRequest({ id: created.requestId });
+		const byToken = await getArrivalRequest({ token: created.token });
+		expect(byId?.id).toBe(created.requestId);
+		expect(byToken?.id).toBe(created.requestId);
+		expect(await getArrivalRequest({ id: 999999 })).toBeNull();
+
+		const result = await validateArrivalRequest(
+			{ id: created.requestId },
+			validValidationInput({
+				sessionId: session.id,
+				tableId: table.id,
+				cotisationAmount: 10
+			}),
+			actorFor(staff)
+		);
+		expect(result.ok).toBe(true);
+		expect((await getRequestRow(created.requestId)).status).toBe('validated');
+
+		const other = await createArrivalRequest(validAccueilInput({ email: 'autre@example.fr' }));
+		if (!other.ok) throw new Error('dépôt');
+		const rejected = await rejectArrivalRequest({ id: other.requestId }, 'Doublon', actorFor(staff));
+		expect(rejected.ok).toBe(true);
+		expect((await getRequestRow(other.requestId)).status).toBe('rejected');
+	});
+
+	it('refuse un identifiant inconnu (404)', async () => {
+		const staff = await createUser({ email: 'bureau@example.fr' });
+		const result = await rejectArrivalRequest({ id: 424242 }, 'Motif', actorFor(staff));
+		expect(result).toMatchObject({ ok: false, status: 404 });
+	});
+
+	it('marque une demande périmée comme expirée au passage', async () => {
+		const { created } = await setupPendingRequest();
+		await testDb
+			.update(schema.arrivalRequests)
+			.set({ expiresAt: new Date(Date.now() - 60_000) })
+			.where(eq(schema.arrivalRequests.id, created.requestId));
+		const request = await getArrivalRequest({ id: created.requestId });
+		expect(request?.status).toBe('expired');
+	});
+});
+
+describe('listArrivalRequests', () => {
+	it('sépare les demandes en attente des demandes récentes clôturées', async () => {
+		const pending = await createArrivalRequest(validAccueilInput({ email: 'a@example.fr' }));
+		const stale = await createArrivalRequest(validAccueilInput({ email: 'b@example.fr' }));
+		const old = await createArrivalRequest(validAccueilInput({ email: 'c@example.fr' }));
+		const rejected = await createArrivalRequest(validAccueilInput({ email: 'd@example.fr' }));
+		if (!pending.ok || !stale.ok || !old.ok || !rejected.ok) throw new Error('dépôt');
+
+		await testDb
+			.update(schema.arrivalRequests)
+			.set({ expiresAt: new Date(Date.now() - 60_000) })
+			.where(eq(schema.arrivalRequests.id, stale.requestId));
+		await testDb
+			.update(schema.arrivalRequests)
+			.set({ status: 'validated', updatedAt: new Date(Date.now() - 10 * 86_400_000) })
+			.where(eq(schema.arrivalRequests.id, old.requestId));
+		await testDb
+			.update(schema.arrivalRequests)
+			.set({ status: 'rejected' })
+			.where(eq(schema.arrivalRequests.id, rejected.requestId));
+
+		const { pending: waiting, recent } = await listArrivalRequests();
+
+		expect(waiting.map((r) => r.id)).toEqual([pending.requestId]);
+		const recentIds = recent.map((r) => r.id);
+		expect(recentIds).toContain(stale.requestId); // expirée à l'instant
+		expect(recentIds).toContain(rejected.requestId);
+		expect(recentIds).not.toContain(old.requestId); // plus de 7 jours
+	});
+});
+
+describe("don d'un membre à jour (known_ok)", () => {
+	it('conserve le don déclaré sans cotisation et le valide avec un reçu possible', async () => {
+		await createMember({
+			email: 'jean@example.fr',
+			lastname: 'DUPONT',
+			membershipEndsAt: '2099-12-31',
+			address: '3 rue du Don',
+			zip: '75003',
+			town: 'Paris'
+		});
+		const staff = await createUser({ email: 'bureau@example.fr' });
+		const { session, table, created } = await setupPendingRequest({
+			firstname: 'Jean',
+			lastname: 'DUPONT',
+			email: 'jean@example.fr',
+			donAmount: 8,
+			donPaymentMethod: 'especes'
+		});
+		const row = await getRequestRow(created.requestId);
+		expect(row.donAmount).toBe('8.00');
+		expect(row.cotisationAmount).toBeNull();
+
+		const result = await validateArrivalRequest(
+			created.token,
+			validValidationInput({
+				sessionId: session.id,
+				tableId: table.id,
+				firstname: 'Jean',
+				lastname: 'DUPONT',
+				email: 'jean@example.fr',
+				donAmount: 8,
+				donPaymentMethod: 'especes'
+			}),
+			actorFor(staff)
+		);
+
+		expect(result.ok).toBe(true);
+		if (result.ok) expect(result.donationId).not.toBeNull();
+		expect(await countTable(schema.memberships)).toBe(0);
+		expect(await countTable(schema.donations)).toBe(1);
 	});
 });

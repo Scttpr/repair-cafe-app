@@ -3,7 +3,6 @@ import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { assertAuthorized, authorize } from '$lib/server/guards';
-import { canRecordRepairs } from '$lib/server/roles';
 import { recordRepair, resolveCo2SavedKg } from '$lib/server/services/repairs';
 import { BusinessRuleError } from '$lib/server/services/errors';
 import { getSetting } from '$lib/server/services/settings';
@@ -12,7 +11,7 @@ import { firstError, repairDetailsSchema } from '$lib/validation';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
-	assertAuthorized(locals.user, canRecordRepairs);
+	assertAuthorized(locals.user);
 	const sessions = await db
 		.select()
 		.from(schema.sessions)
@@ -54,7 +53,7 @@ function formValue(formData: FormData, key: string): string | null {
 
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 		const formData = await request.formData();
 		const raw = {

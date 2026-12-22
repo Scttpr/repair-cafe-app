@@ -6,12 +6,12 @@ import {
 	quickRepairSchema,
 	repairDetailsSchema,
 	donationSchema,
-	inscriptionSchema,
 	accueilLookupSchema,
 	accueilSchema,
 	arrivalValidationSchema,
 	arrivalRejectSchema,
 	sessionTableSchema,
+	attendanceSchema,
 	tableAssignmentSchema,
 	tableRoleSchema,
 	firstError
@@ -231,32 +231,6 @@ describe('donationSchema', () => {
 	});
 });
 
-describe('inscriptionSchema', () => {
-	const valid = {
-		firstname: 'Test',
-		lastname: 'Visiteur',
-		email: 'test@example.fr',
-		sessionId: '3',
-		consentEmail: true
-	};
-
-	it('accepte une inscription valide', () => {
-		const parsed = inscriptionSchema.safeParse(valid);
-		expect(parsed.success).toBe(true);
-		if (parsed.success) {
-			expect(parsed.data.sessionId).toBe(3);
-		}
-	});
-
-	it('rejette un email invalide', () => {
-		expect(inscriptionSchema.safeParse({ ...valid, email: 'nope' }).success).toBe(false);
-	});
-
-	it('rejette une séance manquante', () => {
-		expect(inscriptionSchema.safeParse({ ...valid, sessionId: '' }).success).toBe(false);
-	});
-});
-
 describe('accueilLookupSchema', () => {
 	it('accepte un email valide', () => {
 		expect(accueilLookupSchema.safeParse({ email: 'jean@example.fr' }).success).toBe(true);
@@ -299,10 +273,7 @@ describe('accueilSchema', () => {
 			cotisationAmount: '10',
 			cotisationPaymentMethod: 'especes',
 			donAmount: '5',
-			donPaymentMethod: 'carte',
-			donAddress: '1 rue de la Paix',
-			donZip: '69000',
-			donTown: 'Lyon'
+			donPaymentMethod: 'carte'
 		});
 		expect(parsed.success).toBe(true);
 		if (parsed.success) {
@@ -556,5 +527,59 @@ describe('quickRepairSchema with tableId', () => {
 		if (parsed.success) {
 			expect(parsed.data.tableId).toBeUndefined();
 		}
+	});
+});
+
+describe('attendanceSchema', () => {
+	it('accepte un rôle de présence connu ou absent', () => {
+		expect(attendanceSchema.safeParse({ memberId: '3', role: 'reparateur' }).success).toBe(true);
+		expect(attendanceSchema.safeParse({ memberId: '3', role: 'visiteur' }).success).toBe(true);
+		expect(attendanceSchema.safeParse({ memberId: '3', role: null }).success).toBe(true);
+		expect(attendanceSchema.safeParse({ memberId: '3' }).success).toBe(true);
+	});
+
+	it('refuse un rôle inconnu', () => {
+		expect(attendanceSchema.safeParse({ memberId: '3', role: 'chef' }).success).toBe(false);
+	});
+});
+
+describe('énumérations category / paymentMethod', () => {
+	const donation = {
+		donorFirstname: 'Jean',
+		donorLastname: 'Dupont',
+		amount: '20',
+		donationDate: '2026-03-01'
+	};
+
+	it('accepte les valeurs des constantes', () => {
+		expect(quickRepairSchema.safeParse({ objectDescription: 'x', category: 'velo' }).success).toBe(true);
+		expect(donationSchema.safeParse({ ...donation, paymentMethod: 'cheque' }).success).toBe(true);
+		expect(
+			membershipSchema.safeParse({
+				memberId: '1',
+				amount: '10',
+				startDate: '2026-01-01',
+				endDate: '2027-01-01',
+				paymentMethod: 'helloasso'
+			}).success
+		).toBe(true);
+	});
+
+	it('rejette une valeur hors liste', () => {
+		expect(quickRepairSchema.safeParse({ objectDescription: 'x', category: 'inconnue' }).success).toBe(false);
+		expect(donationSchema.safeParse({ ...donation, paymentMethod: 'bitcoin' }).success).toBe(false);
+	});
+
+	it("rejette une valeur hors liste dans l'accueil", () => {
+		const base = {
+			clientRequestId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+			email: 'a@example.fr',
+			firstname: 'A',
+			lastname: 'B',
+			objectDescription: 'Grille-pain'
+		};
+		expect(accueilSchema.safeParse({ ...base, category: 'textile' }).success).toBe(true);
+		expect(accueilSchema.safeParse({ ...base, category: 'zzz' }).success).toBe(false);
+		expect(accueilSchema.safeParse({ ...base, cotisationPaymentMethod: 'zzz' }).success).toBe(false);
 	});
 });

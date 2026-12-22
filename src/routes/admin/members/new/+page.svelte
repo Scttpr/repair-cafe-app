@@ -1,8 +1,8 @@
 <script lang="ts">
 	import MemberForm from '$lib/components/MemberForm.svelte';
-	import type { ActionData, PageData } from './$types';
+	import type { ActionData } from './$types';
 
-	let { data, form }: { data: PageData; form: ActionData } = $props();
+	let { form }: { form: ActionData } = $props();
 </script>
 
-<MemberForm data={{ member: null, user: data.user }} {form} />
+<MemberForm data={{ member: null }} {form} />

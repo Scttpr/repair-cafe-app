@@ -3,8 +3,11 @@ import {
 	REPAIR_CATEGORIES,
 	PAYMENT_METHODS,
 	MEMBER_ROLE_LABELS,
-	USER_ROLE_LABELS,
-	categoryLabel
+	categoryLabel,
+	paymentMethodLabel,
+	ATTENDANCE_ROLES,
+	ATTENDANCE_ROLE_VALUES,
+	attendanceRoleLabel
 } from './constants';
 
 describe('categoryLabel', () => {
@@ -53,12 +56,6 @@ describe('constantes métier', () => {
 		);
 	});
 
-	it('USER_ROLE_LABELS couvre tous les rôles utilisateur attendus', () => {
-		expect(Object.keys(USER_ROLE_LABELS)).toEqual(
-			expect.arrayContaining(['admin', 'treasurer', 'volunteer', 'viewer'])
-		);
-	});
-
 	it('chaque catégorie a un libellé non vide', () => {
 		for (const cat of REPAIR_CATEGORIES) {
 			expect(cat.label.length).toBeGreaterThan(0);
@@ -68,6 +65,41 @@ describe('constantes métier', () => {
 	it('chaque moyen de paiement a un libellé non vide', () => {
 		for (const method of PAYMENT_METHODS) {
 			expect(method.label.length).toBeGreaterThan(0);
+		}
+	});
+});
+
+describe('paymentMethodLabel', () => {
+	it('retourne le libellé pour un moyen connu', () => {
+		expect(paymentMethodLabel('especes')).toBe('Espèces');
+		expect(paymentMethodLabel('carte')).toBe('Carte bancaire');
+	});
+
+	it('retourne la valeur brute si inconnue et vide si absente', () => {
+		expect(paymentMethodLabel('troc')).toBe('troc');
+		expect(paymentMethodLabel(null)).toBe('');
+		expect(paymentMethodLabel(undefined)).toBe('');
+	});
+});
+
+describe('attendanceRoleLabel', () => {
+	it('retourne le libellé de chaque rôle de présence', () => {
+		expect(attendanceRoleLabel('reparateur')).toBe('Réparateur');
+		expect(attendanceRoleLabel('cafe')).toBe('Café / logistique');
+		expect(attendanceRoleLabel('visiteur')).toBe('Visiteur');
+		expect(attendanceRoleLabel('participant')).toBe('Participant');
+	});
+
+	it('retourne la valeur brute pour un rôle inconnu et vide pour null', () => {
+		expect(attendanceRoleLabel('legacy')).toBe('legacy');
+		expect(attendanceRoleLabel(null)).toBe('');
+		expect(attendanceRoleLabel(undefined)).toBe('');
+	});
+
+	it('expose des valeurs uniques et couvre tous les rôles métier', () => {
+		expect(new Set(ATTENDANCE_ROLE_VALUES).size).toBe(ATTENDANCE_ROLES.length);
+		for (const role of ['reparateur', 'accueil', 'cafe', 'autre', 'visiteur', 'participant']) {
+			expect(ATTENDANCE_ROLE_VALUES).toContain(role);
 		}
 	});
 });

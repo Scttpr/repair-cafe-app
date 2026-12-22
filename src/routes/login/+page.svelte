@@ -42,6 +42,12 @@
 					Recevez un lien de connexion par email, sans mot de passe.
 				</p>
 
+				{#if data.verifyError && !form?.error}
+					<div class="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700" role="alert">
+						{data.verifyError}
+					</div>
+				{/if}
+
 				{#if form?.error}
 					<div class="mb-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700" role="alert">
 						{form.error}
@@ -91,7 +97,7 @@
 		</div>
 
 		<p class="text-center text-xs text-white/50 mt-6">
-			Accès réservé aux membres du bureau et bénévoles.<br />
+			Accès réservé aux membres du bureau.<br />
 			<a href="/" class="underline hover:text-accent text-white/70">Retour à l'accueil</a>
 		</p>
 	</div>

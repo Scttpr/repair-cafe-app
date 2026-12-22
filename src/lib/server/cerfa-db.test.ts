@@ -130,6 +130,23 @@ describe('registre CERFA persistant', () => {
 		expect(document.cerfaNumber).toBe(generated.cerfaNumber);
 	});
 
+	it('enregistre issuedAt et assocObject, et relit un ancien snapshot sans ces champs', async () => {
+		const donation = await createDonation('2026-06-15');
+		const generated = await generateCerfaForDonation(donation.id);
+		expect(generated.data.issuedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(generated.data.assocObject).toBeTruthy();
+
+		// Ancien snapshot : sans issuedAt ni assocObject.
+		const { issuedAt: _i, assocObject: _o, ...legacy } = generated.data;
+		await testDb
+			.update(schema.donations)
+			.set({ cerfaSnapshot: legacy, cerfaGeneratedAt: new Date('2026-08-01T10:00:00Z') })
+			.where(eq(schema.donations.id, donation.id));
+		const document = await getCerfaDocument(donation.id);
+		expect(document.data.issuedAt).toBe('2026-08-01');
+		expect(document.pdfBuffer.length).toBeGreaterThan(500);
+	});
+
 	it('refuse un reçu incomplet sans consommer de numéro', async () => {
 		const donation = await createDonation('2026-06-15', { donorAddress: null });
 		await expect(generateCerfaForDonation(donation.id)).rejects.toThrow(/Informations requises/);

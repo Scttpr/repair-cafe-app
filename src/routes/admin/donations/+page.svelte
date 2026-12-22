@@ -15,17 +15,15 @@
 			<h1 class="text-2xl font-black text-primary">Dons & Reçus fiscaux</h1>
 			<p class="text-sm text-primary/60 mt-1">
 				{formatCurrency(data.totalYear)} collectés en {data.selectedYear} ·
-				{data.withCerfaCount}/{data.donations.length} reçus générés
+				{data.withCerfaCount}/{data.countedCount} reçus générés
 			</p>
 		</div>
-		{#if data.permissions.manageFinances}
-			<a href="/admin/donations/new" class="btn-primary">
-				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-				</svg>
-				Nouveau don
-			</a>
-		{/if}
+		<a href="/admin/donations/new" class="btn-primary">
+			<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+				<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+			</svg>
+			Nouveau don
+		</a>
 	</div>
 
 	<!-- Stats par année -->
@@ -59,7 +57,7 @@
 					</thead>
 					<tbody>
 						{#each data.donations as d (d.id)}
-							<tr>
+							<tr class={d.cancelledAt ? 'line-through text-primary/40' : ''}>
 								<td>
 									{#if d.memberId}
 										<a href="/admin/members/{d.memberId}" class="font-medium text-primary hover:text-primary">
@@ -74,20 +72,18 @@
 								<td class="font-medium">{formatCurrency(d.amount)}</td>
 								<td class="hidden sm:table-cell text-sm text-primary/60">{d.paymentMethod || '—'}</td>
 								<td>
-									{#if d.cerfaNumber}
-										{#if data.permissions.manageFinances}
-											<a href="/admin/donations/{d.id}/cerfa" class="badge badge-active hover:bg-green-200">N° {d.cerfaNumber}</a>
-										{:else}
-											<span class="badge badge-active">N° {d.cerfaNumber}</span>
-										{/if}
-									{:else if data.permissions.manageFinances}
-										<a href="/admin/donations/{d.id}/cerfa" class="badge bg-accent-100 text-accent-700 hover:bg-orange-200">À générer</a>
+									{#if d.cancelledAt}
+										<a href="/admin/donations/{d.id}" class="badge bg-red-100 text-red-700 no-underline">Reçu annulé</a>
+										<p class="text-xs text-red-700 inline-block max-w-48">N° {d.cerfaNumber} — {d.cancellationReason}</p>
+									{:else if d.cerfaNumber}
+										<a href="/admin/donations/{d.id}/cerfa" class="badge badge-active hover:bg-green-200">N° {d.cerfaNumber}</a>
 									{:else}
-										<span class="text-primary/40">—</span>
+										<a href="/admin/donations/{d.id}/cerfa" class="badge bg-accent-100 text-accent-700 hover:bg-orange-200">À générer</a>
 									{/if}
 								</td>
-								<td class="text-right">
-									{#if d.cerfaNumber && data.permissions.manageFinances}
+								<td class="text-right whitespace-nowrap">
+									<a href="/admin/donations/{d.id}" class="text-sm text-primary hover:underline">{d.cerfaNumber ? 'Voir' : 'Modifier'}</a>
+									{#if d.cerfaNumber}
 										<a href="/admin/donations/{d.id}/cerfa/pdf" class="btn-ghost text-xs px-2 py-1" title="Télécharger le PDF">
 											<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 												<path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />

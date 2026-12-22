@@ -4,7 +4,7 @@
 
 	let { data }: { data: PageData } = $props();
 
-	const year = new Date().getFullYear();
+	const year = $derived(data.year);
 
 	const resultLabels: Record<string, { label: string; class: string }> = {
 		repaired: { label: 'Réparé', class: 'badge-active' },
@@ -27,14 +27,12 @@
 			<p class="text-sm text-primary/60 mt-1">Bonjour {data.user?.name}, voici l'activité {year}.</p>
 		</div>
 		<div class="flex gap-2">
-			{#if data.repairsWritable}
-				<a href="/admin/repairs/new" class="btn-accent">
+			<a href="/admin/repairs/new" class="btn-accent">
 				<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 					<path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
 				</svg>
-					Nouvelle réparation
-				</a>
-			{/if}
+				Nouvelle réparation
+			</a>
 		</div>
 	</div>
 
@@ -57,8 +55,7 @@
 		</a>
 
 		<!-- Cotisations -->
-		{#if data.financesReadable && data.stats.memberships}
-			<a href="/admin/memberships" class="card p-6 hover:shadow-card-hover transition-shadow block">
+		<a href="/admin/memberships" class="card p-6 hover:shadow-card-hover transition-shadow block">
 			<div class="flex items-center justify-between mb-3">
 				<span class="text-sm font-bold text-primary/60">Cotisations {year}</span>
 				<span class="w-8 h-8 rounded-lg bg-green-50 flex items-center justify-center">
@@ -68,9 +65,8 @@
 				</span>
 			</div>
 			<p class="text-3xl font-black text-primary">{formatCurrency(data.stats.memberships.total)}</p>
-				<p class="text-xs text-primary/40 mt-1">{data.stats.memberships.count} cotisations encaissées</p>
-			</a>
-		{/if}
+			<p class="text-xs text-primary/40 mt-1">{data.stats.memberships.count} cotisations encaissées</p>
+		</a>
 
 		<!-- Réparations -->
 		<a href="/admin/repairs" class="card p-6 hover:shadow-card-hover transition-shadow block">
@@ -89,8 +85,7 @@
 		</a>
 
 		<!-- Dons -->
-		{#if data.financesReadable && data.stats.donations}
-			<a href="/admin/donations" class="card p-6 hover:shadow-card-hover transition-shadow block">
+		<a href="/admin/donations" class="card p-6 hover:shadow-card-hover transition-shadow block">
 			<div class="flex items-center justify-between mb-3">
 				<span class="text-sm font-bold text-primary/60">Dons {year}</span>
 				<span class="w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center">
@@ -100,9 +95,8 @@
 				</span>
 			</div>
 			<p class="text-3xl font-black text-primary">{formatCurrency(data.stats.donations.total)}</p>
-				<p class="text-xs text-primary/40 mt-1">{data.stats.donations.count} dons reçus</p>
-			</a>
-		{/if}
+			<p class="text-xs text-primary/40 mt-1">{data.stats.donations.count} dons reçus</p>
+		</a>
 	</div>
 
 	<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">

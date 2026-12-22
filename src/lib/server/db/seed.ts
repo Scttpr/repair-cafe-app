@@ -1,5 +1,7 @@
 /**
- * Seed initial : crée les paramètres par défaut et un utilisateur admin.
+ * Seed initial : crée les paramètres par défaut et le compte initial,
+ * lié à une fiche membre du bureau active (seuls les membres du bureau
+ * actifs ont un compte, avec tous les droits).
  *
  * Les valeurs ci-dessous sont des valeurs de départ génériques : après
  * installation, configurez l'identité de votre association dans
@@ -14,6 +16,7 @@
  *   npm run db:seed
  */
 
+import { eq, sql } from 'drizzle-orm';
 import { db } from './index';
 import * as schema from './schema';
 
@@ -27,10 +30,10 @@ const DEFAULT_SETTINGS = [
 	{ key: 'assoc_email', value: '' },
 	{ key: 'assoc_siret', value: '' },
 	{ key: 'assoc_rna', value: '' },
+	{ key: 'assoc_object', value: '' }, // vide : le reçu utilise l'objet par défaut (DEFAULT_ASSOC_OBJECT)
 
 	// CERFA
 	{ key: 'cerfa_prefix', value: 'RC' },
-	{ key: 'cerfa_next_number', value: '1' },
 
 	// Cotisation
 	{ key: 'default_membership_amount', value: '10.00' },
@@ -55,18 +58,48 @@ async function main() {
 	}
 	console.log(`  ${DEFAULT_SETTINGS.length} paramètres vérifiés/créés.`);
 
-	// Utilisateur admin initial (si aucun utilisateur n'existe)
+	// Compte initial (si aucun utilisateur n'existe), lié à une fiche du bureau active
 	const existingUsers = await db.select().from(schema.users).limit(1);
 	if (existingUsers.length === 0) {
 		console.log('\nCréation du compte admin initial...');
-		const adminEmail = process.env.ADMIN_EMAIL || 'admin@repaircafe.local';
-		await db.insert(schema.users).values({
-			email: adminEmail,
-			name: 'Administrateur',
-			role: 'admin',
-			active: true
+		const adminEmail = (process.env.ADMIN_EMAIL || 'admin@repaircafe.local').trim().toLowerCase();
+		await db.transaction(async (tx) => {
+			// Réutilise une fiche existante portant cet email, promue au bureau.
+			const [existingMember] = await tx
+				.select({ id: schema.members.id })
+				.from(schema.members)
+				.where(sql`lower(${schema.members.email}) = ${adminEmail}`)
+				.limit(1);
+			let memberId: number;
+			if (existingMember) {
+				memberId = existingMember.id;
+				await tx
+					.update(schema.members)
+					.set({ role: 'board', status: 'active', deletedAt: null, updatedAt: new Date() })
+					.where(eq(schema.members.id, memberId));
+			} else {
+				const [member] = await tx
+					.insert(schema.members)
+					.values({
+						firstname: 'Administrateur',
+						lastname: 'BUREAU',
+						email: adminEmail,
+						role: 'board',
+						status: 'active',
+						validatedAt: new Date(),
+						notes: 'Fiche créée par le seed pour le compte initial'
+					})
+					.returning({ id: schema.members.id });
+				memberId = member.id;
+			}
+			await tx.insert(schema.users).values({
+				email: adminEmail,
+				name: 'Administrateur',
+				memberId,
+				active: true
+			});
 		});
-		console.log(`  Admin créé : ${adminEmail}`);
+		console.log(`  Admin créé : ${adminEmail} (fiche membre du bureau liée)`);
 		console.log(`  Connectez-vous avec ce email pour recevoir un magic link.`);
 	} else {
 		console.log('\nDes utilisateurs existent déjà, pas de création admin.');

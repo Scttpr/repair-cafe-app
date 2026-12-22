@@ -27,6 +27,7 @@ import {
 	setSessionTokenCookie,
 	deleteSessionTokenCookie,
 	createMagicLink,
+	peekMagicLink,
 	validateMagicLink
 } from './auth';
 
@@ -48,7 +49,6 @@ async function createUser(overrides: Partial<typeof schema.users.$inferInsert> =
 		.values({
 			email: 'admin@example.fr',
 			name: 'Admin',
-			role: 'admin',
 			active: true,
 			...overrides
 		})
@@ -268,6 +268,19 @@ describe('createMagicLink + validateMagicLink', () => {
 		expect(magicLink?.userId).toBe(user.id);
 	});
 
+	it('peekMagicLink vérifie sans consommer le lien', async () => {
+		const user = await createUser();
+		const token = await createMagicLink('jean@example.fr', user.id);
+
+		expect(await peekMagicLink(token)).not.toBeNull();
+		expect(await peekMagicLink(token)).not.toBeNull();
+		// Le lien reste utilisable après les vérifications
+		expect(await validateMagicLink(token)).not.toBeNull();
+		// Une fois consommé, il n'est plus valide
+		expect(await peekMagicLink(token)).toBeNull();
+		expect(await peekMagicLink('token-inexistant')).toBeNull();
+	});
+
 	it('rejette un token inconnu', async () => {
 		const result = await validateMagicLink('token-inexistant');
 		expect(result).toBeNull();
@@ -299,6 +312,17 @@ describe('createMagicLink + validateMagicLink', () => {
 		// token2 est valide
 		const result2 = await validateMagicLink(token2);
 		expect(result2).not.toBeNull();
+	});
+
+	it('invalide les anciens tokens quelle que soit la casse de l\'email', async () => {
+		const user = await createUser();
+
+		const token1 = await createMagicLink('Jean@Example.fr', user.id);
+		const token2 = await createMagicLink(' jean@example.FR ', user.id);
+
+		expect(await validateMagicLink(token1)).toBeNull();
+		const result2 = await validateMagicLink(token2);
+		expect(result2?.email).toBe('jean@example.fr');
 	});
 
 	it('rejette un token expiré', async () => {

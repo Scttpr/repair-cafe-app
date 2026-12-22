@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
@@ -12,11 +12,37 @@ import type { Actions, PageServerLoad } from './$types';
 
 const emailSchema = z.string().email('Adresse email invalide').min(1, 'Email requis');
 
+/**
+ * Recherche le compte, crée le lien et l'envoie. Exécuté en tâche de fond :
+ * la réponse HTTP ne dépend ni de l'existence du compte ni du temps d'envoi,
+ * ce qui empêche d'énumérer les comptes par la réponse ou par la latence.
+ */
+async function sendLoginLink(email: string, redirectTo: string): Promise<void> {
+	const [user] = await db
+		.select()
+		.from(schema.users)
+		.where(sql`lower(${schema.users.email}) = ${email}`)
+		.limit(1);
+	if (!user || !user.active) return;
+
+	const token = await createMagicLink(email, user.id);
+	await sendMagicLinkEmail(email, token, user.name, redirectTo);
+}
+
+/** Messages affichés pour les erreurs renvoyées par /auth/verify (?error=…). */
+const VERIFY_ERRORS: Record<string, string> = {
+	missing_token: 'Le lien de connexion est incomplet. Demandez un nouveau lien.',
+	invalid_token: 'Ce lien de connexion est invalide, expiré ou déjà utilisé. Demandez un nouveau lien.',
+	unauthorized: "Ce compte n'est pas autorisé à se connecter. Contactez le bureau de l'association."
+};
+
 export const load: PageServerLoad = async ({ locals, url }) => {
 	if (locals.user) {
 		redirect(303, '/admin');
 	}
+	const errorCode = url.searchParams.get('error');
 	return {
+		verifyError: errorCode && errorCode in VERIFY_ERRORS ? VERIFY_ERRORS[errorCode] : null,
 		redirect: safeInternalPath(url.searchParams.get('redirect'))
 	};
 };
@@ -51,35 +77,12 @@ export const actions: Actions = {
 			});
 		}
 
-		// Chercher l'utilisateur
-		const users = await db
-			.select()
-			.from(schema.users)
-			.where(eq(schema.users.email, email))
-			.limit(1);
-
-		const user = users[0];
-
-		// Pour des raisons de sécurité, on affiche le même message
-		// que l'utilisateur existe ou non
-		if (!user || !user.active) {
-			// On fait semblant d'envoyer pour ne pas révéler quels emails existent
-			return { success: true, email };
-		}
-
-		// Créer le magic link
-		const token = await createMagicLink(email, user.id);
-
-		// Envoyer l'email
-		try {
-			await sendMagicLinkEmail(email, token, user.name, redirectTo);
-		} catch (err) {
-			logger.error(`Échec envoi email de connexion à ${email}`, err);
-			return fail(500, {
-				error: "Erreur lors de l'envoi de l'email. Veuillez réessayer.",
-				email
-			});
-		}
+		// Anti-énumération : recherche, création du lien et envoi en tâche de
+		// fond (non attendue). Réponse identique, en temps quasi constant, que
+		// le compte existe ou non ; les erreurs sont seulement journalisées.
+		void sendLoginLink(email, redirectTo).catch((err) => {
+			logger.error("Échec de l'envoi du lien de connexion", err);
+		});
 
 		return { success: true, email };
 	}

@@ -32,3 +32,12 @@ export function levenshtein(a: string, b: string): number {
 	}
 	return previous[b.length];
 }
+
+/**
+ * Échappe `%`, `_` et `\` pour un motif LIKE/ILIKE (recherche littérale :
+ * « 100% » ne doit pas matcher tout ce qui commence par « 100 »).
+ * Le caractère d'échappement par défaut de PostgreSQL est l'antislash.
+ */
+export function escapeLike(value: string): string {
+	return value.replace(/[\\%_]/g, '\\$&');
+}

@@ -3,8 +3,7 @@ import { and, eq, asc, isNull, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { attendanceSchema, sessionSchema, firstError } from '$lib/validation';
-import { authorize } from '$lib/server/guards';
-import { canDelete, canManageMembers, canRecordRepairs } from '$lib/server/roles';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { registerAttendance, unregisterAttendance } from '$lib/server/services/attendances';
 import { recordAuditLog } from '$lib/server/audit';
 import type { Actions, PageServerLoad } from './$types';
@@ -15,7 +14,8 @@ function parseTrainingId(value: string): number {
 	return sessionId;
 }
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, locals }) => {
+	assertAuthorized(locals.user);
 	const sessionId = parseTrainingId(params.id);
 
 	const [training] = await db
@@ -73,7 +73,7 @@ export const load: PageServerLoad = async ({ params }) => {
 
 export const actions: Actions = {
 	register: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseTrainingId(params.id);
@@ -101,7 +101,7 @@ export const actions: Actions = {
 	},
 
 	unregister: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseTrainingId(params.id);
@@ -124,7 +124,7 @@ export const actions: Actions = {
 	},
 
 	update: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canManageMembers);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseTrainingId(params.id);
@@ -183,7 +183,7 @@ export const actions: Actions = {
 	},
 
 	delete: async ({ params, locals }) => {
-		const denied = authorize(locals.user, canDelete, 'Seul un admin peut supprimer une formation');
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseTrainingId(params.id);

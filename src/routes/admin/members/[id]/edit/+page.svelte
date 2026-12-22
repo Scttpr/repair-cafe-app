@@ -8,7 +8,7 @@
 </script>
 
 {#if !data.member.deletedAt}
-	<MemberForm data={{ member: data.member, user: data.user }} {form} />
+	<MemberForm data={{ member: data.member }} {form} />
 {/if}
 
 {#if data.member.deletedAt}
@@ -23,8 +23,8 @@
 	</div>
 {/if}
 
-<!-- Zone danger (admin uniquement) -->
-{#if data.user?.role === 'admin' && !data.member.deletedAt}
+<!-- Zone danger -->
+{#if !data.member.deletedAt}
 	<div class="max-w-3xl mx-auto mt-8">
 		<section class="card border-red-200 p-6">
 			<h2 class="font-black text-red-700 mb-2">Zone danger</h2>

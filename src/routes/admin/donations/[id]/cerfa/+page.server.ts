@@ -5,11 +5,10 @@ import * as schema from '$lib/server/db/schema';
 import { generateCerfaForDonation, getAssocSettings, getCerfaDocument } from '$lib/server/cerfa';
 import { sendCerfaEmail } from '$lib/server/email';
 import { assertAuthorized, authorize } from '$lib/server/guards';
-import { canManageFinances } from '$lib/server/roles';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params, locals }) => {
-	assertAuthorized(locals.user, canManageFinances);
+	assertAuthorized(locals.user);
 	const donationId = parseInt(params.id, 10);
 	if (isNaN(donationId)) error(404, 'Don introuvable');
 
@@ -32,7 +31,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
 export const actions: Actions = {
 	generate: async ({ params, locals }) => {
-		const denied = authorize(locals.user, canManageFinances);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const donationId = parseInt(params.id, 10);
@@ -49,7 +48,7 @@ export const actions: Actions = {
 	},
 
 	sendEmail: async ({ params, locals }) => {
-		const denied = authorize(locals.user, canManageFinances);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const donationId = parseInt(params.id, 10);
@@ -63,6 +62,7 @@ export const actions: Actions = {
 
 		if (!donation) error(404, 'Don introuvable');
 		if (!donation.cerfaNumber) return fail(400, { error: "Générez d'abord le reçu fiscal" });
+		if (donation.cancelledAt) return fail(400, { error: 'Ce reçu est annulé : il ne peut plus être envoyé' });
 		if (!donation.donorEmail) return fail(400, { error: "Pas d'email pour ce donateur" });
 
 		try {

@@ -2,8 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
-import { canRecordRepairs } from '$lib/server/roles';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import {
 	assignRepairer,
 	resolveCo2SavedKg,
@@ -15,7 +14,8 @@ import { recordAuditLog } from '$lib/server/audit';
 import { firstError, repairAssignSchema, repairDetailsSchema } from '$lib/validation';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, locals }) => {
+	assertAuthorized(locals.user);
 	const repairId = parseInt(params.id, 10);
 	if (isNaN(repairId)) error(404, 'Réparation introuvable');
 
@@ -101,7 +101,7 @@ function formValue(formData: FormData, key: string): string | null {
 
 export const actions: Actions = {
 	update: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 		const repairId = Number(params.id);
 		if (!Number.isInteger(repairId) || repairId <= 0) error(404, 'Réparation introuvable');
@@ -162,7 +162,7 @@ export const actions: Actions = {
 	},
 
 	assign: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const repairId = parseInt(params.id, 10);

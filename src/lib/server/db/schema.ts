@@ -12,6 +12,7 @@ import {
 	uniqueIndex,
 	index
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -28,7 +29,6 @@ export const repairResultEnum = pgEnum('repair_result', [
 	'pending_parts'
 ]);
 export const sessionTypeEnum = pgEnum('session_type', ['repair', 'training', 'meeting', 'other']);
-export const userRoleEnum = pgEnum('user_role', ['admin', 'treasurer', 'volunteer', 'viewer']);
 export const tableRoleEnum = pgEnum('table_role', ['responsable', 'secondaire', 'formation']);
 export const arrivalRequestStatusEnum = pgEnum('arrival_request_status', [
 	'pending',
@@ -65,7 +65,6 @@ export const members = pgTable(
 
 		// Adhésion
 		status: memberStatusEnum('status').default('draft').notNull(),
-		memberType: text('member_type').default('standard').notNull(),
 		role: memberRoleEnum('role').default('member').notNull(),
 		membershipEndsAt: date('membership_ends_at'),
 
@@ -85,7 +84,8 @@ export const members = pgTable(
 		deletedAt: timestamp('deleted_at', { withTimezone: true })
 	},
 	(table) => [
-		uniqueIndex('members_email_idx').on(table.email),
+		// Unicité insensible à la casse : les emails sont stockés en minuscules.
+		uniqueIndex('members_email_lower_idx').on(sql`lower(${table.email})`),
 		index('members_lastname_idx').on(table.lastname),
 		index('members_status_idx').on(table.status),
 		index('members_deleted_at_idx').on(table.deletedAt)
@@ -285,7 +285,10 @@ export const donations = pgTable(
 		cerfaYear: integer('cerfa_year'),
 		cerfaGeneratedAt: timestamp('cerfa_generated_at', { withTimezone: true }),
 		cerfaSnapshot: jsonb('cerfa_snapshot'),
-		cerfaPdfPath: text('cerfa_pdf_path'), // anciennement utilisé, conservé pour compatibilité
+		// Annulation du reçu : le numéro reste au registre (jamais réutilisé),
+		// le don est exclu des totaux et statistiques.
+		cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+		cancellationReason: text('cancellation_reason'),
 
 		notes: text('notes'),
 
@@ -300,7 +303,7 @@ export const donations = pgTable(
 );
 
 // ---------------------------------------------------------------------------
-// Users (utilisateurs de l'application — bureau, admins)
+// Users (comptes de l'application — membres du bureau actifs, tous les droits)
 // ---------------------------------------------------------------------------
 
 export const users = pgTable(
@@ -308,11 +311,11 @@ export const users = pgTable(
 	{
 		id: serial('id').primaryKey(),
 
-		email: text('email').notNull().unique(),
+		email: text('email').notNull(),
 		name: text('name').notNull(),
-		role: userRoleEnum('role').default('viewer').notNull(),
 
-		// Lien optionnel vers une fiche membre
+		// Fiche membre (bureau, active) dont le compte dépend. Nullable pour les
+		// comptes historiques créés avant le lien obligatoire.
 		memberId: integer('member_id').references(() => members.id, { onDelete: 'restrict' }),
 
 		active: boolean('active').default(true).notNull(),
@@ -321,7 +324,7 @@ export const users = pgTable(
 		updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 	},
 	(table) => [
-		uniqueIndex('users_email_idx').on(table.email),
+		uniqueIndex('users_email_lower_idx').on(sql`lower(${table.email})`),
 		uniqueIndex('users_member_idx').on(table.memberId)
 	]
 );
@@ -342,23 +345,19 @@ export const authSessions = pgTable('auth_sessions', {
 // Auth — Magic links (tokens de connexion par email)
 // ---------------------------------------------------------------------------
 
-export const magicLinks = pgTable(
-	'magic_links',
-	{
-		id: serial('id').primaryKey(),
+export const magicLinks = pgTable('magic_links', {
+	id: serial('id').primaryKey(),
 
-		email: text('email').notNull(),
-		tokenHash: text('token_hash').notNull().unique(),
+	email: text('email').notNull(),
+	tokenHash: text('token_hash').notNull().unique(),
 
-		userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+	userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
 
-		expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-		usedAt: timestamp('used_at', { withTimezone: true }),
+	expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+	usedAt: timestamp('used_at', { withTimezone: true }),
 
-		createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
-	},
-	(table) => [index('magic_links_token_idx').on(table.tokenHash)]
-);
+	createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+});
 
 // ---------------------------------------------------------------------------
 // Demandes d'accueil — dépôt public puis validation par un utilisateur authentifié
@@ -411,7 +410,6 @@ export const arrivalRequests = pgTable(
 		tableId: integer('table_id').references(() => sessionTables.id, { onDelete: 'set null' })
 	},
 	(table) => [
-		index('arrival_requests_token_idx').on(table.tokenHash),
 		index('arrival_requests_status_idx').on(table.status),
 		index('arrival_requests_session_idx').on(table.sessionId)
 	]

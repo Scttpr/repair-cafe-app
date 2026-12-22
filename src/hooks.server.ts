@@ -1,5 +1,6 @@
 import { sequence } from '@sveltejs/kit/hooks';
-import type { Handle } from '@sveltejs/kit';
+import type { Handle, ServerInit } from '@sveltejs/kit';
+import { building } from '$app/environment';
 import { redirect } from '@sveltejs/kit';
 import {
 	validateSessionToken,
@@ -7,6 +8,14 @@ import {
 	deleteSessionTokenCookie
 } from '$lib/server/auth';
 import { safeInternalPath } from '$lib/server/tokens';
+import { startScheduledJobs } from '$lib/server/jobs';
+
+// Tâches planifiées (expiration des demandes d'accueil, purge RGPD) : jamais
+// pendant le build ; désactivables par JOBS_ENABLED=false.
+export const init: ServerInit = async () => {
+	if (building) return;
+	startScheduledJobs();
+};
 
 // Charge la session utilisateur depuis le cookie
 const handleSession: Handle = async ({ event, resolve }) => {

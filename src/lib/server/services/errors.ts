@@ -24,3 +24,16 @@ export class BusinessRuleError extends Error {
 		this.status = status;
 	}
 }
+
+/**
+ * Détecte une violation de contrainte d'unicité PostgreSQL (code 23505),
+ * que l'erreur du driver soit levée telle quelle ou enveloppée par Drizzle.
+ */
+export function isUniqueViolation(err: unknown): boolean {
+	let current: unknown = err;
+	for (let depth = 0; current && typeof current === 'object' && depth < 3; depth++) {
+		if ('code' in current && (current as { code?: unknown }).code === '23505') return true;
+		current = (current as { cause?: unknown }).cause;
+	}
+	return false;
+}

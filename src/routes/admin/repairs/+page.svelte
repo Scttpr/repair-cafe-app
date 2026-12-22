@@ -31,9 +31,7 @@
 				</p>
 			{/if}
 		</div>
-		{#if data.permissions.recordRepairs}
-			<a href="/admin/sessions" class="btn-primary text-sm">Saisir depuis une séance</a>
-		{/if}
+		<a href="/admin/sessions" class="btn-primary text-sm">Saisir depuis une séance</a>
 	</div>
 
 	<!-- Stats par année -->
@@ -99,6 +97,24 @@
 				</ul>
 			{:else}
 				<p class="px-6 py-12 text-center text-sm text-primary/40">Aucune réparation pour cette période.</p>
+			{/if}
+
+			<!-- Pagination -->
+			{#if data.totalPages > 1}
+				{@const base = `?year=${data.selectedYear}${data.selectedResult ? `&result=${data.selectedResult}` : ''}`}
+				<div class="px-4 py-3 border-t border-lavender flex items-center justify-between">
+					<p class="text-sm text-primary/60">
+						{data.total} réparation{data.total > 1 ? 's' : ''} · page {data.page}/{data.totalPages}
+					</p>
+					<div class="flex gap-2">
+						{#if data.page > 1}
+							<a href="{base}&page={data.page - 1}" class="btn-outline text-xs px-3 py-1.5">Précédent</a>
+						{/if}
+						{#if data.page < data.totalPages}
+							<a href="{base}&page={data.page + 1}" class="btn-outline text-xs px-3 py-1.5">Suivant</a>
+						{/if}
+					</div>
+				</div>
 			{/if}
 		</div>
 

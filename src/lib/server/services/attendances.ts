@@ -2,48 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 
-export interface CapacityInfo {
-	exists: boolean;
-	type: 'repair' | 'training' | 'meeting' | 'other' | null;
-	maxParticipants: number | null;
-	registeredCount: number;
-	isFull: boolean;
-}
-
-/**
- * État de capacité d'une séance : existence, type, jauge et nombre
- * d'inscrits. Utilisé avant toute inscription (formation ou permanence).
- */
-export async function getCapacity(sessionId: number, database: DbOrTx = db): Promise<CapacityInfo> {
-	const [session] = await database
-		.select({
-			type: schema.sessions.type,
-			maxParticipants: schema.sessions.maxParticipants
-		})
-		.from(schema.sessions)
-		.where(eq(schema.sessions.id, sessionId))
-		.limit(1);
-
-	if (!session) {
-		return { exists: false, type: null, maxParticipants: null, registeredCount: 0, isFull: false };
-	}
-
-	const [count] = await database
-		.select({ count: sql<number>`count(*)::int` })
-		.from(schema.attendances)
-		.where(eq(schema.attendances.sessionId, sessionId));
-
-	const registeredCount = count.count;
-	return {
-		exists: true,
-		type: session.type,
-		maxParticipants: session.maxParticipants,
-		registeredCount,
-		isFull: session.maxParticipants !== null && registeredCount >= session.maxParticipants
-	};
-}
-
-export interface RegisterAttendanceInput {
+interface RegisterAttendanceInput {
 	sessionId: number;
 	memberId: number;
 	role?: string | null;
@@ -56,7 +15,7 @@ export interface RegisterAttendanceInput {
  * de jauge pour les formations. En cas de jauge atteinte, retourne une
  * erreur métier sans rien écrire.
  *
- * Partagé par la gestion admin des formations et l'inscription publique.
+ * Utilisé par la gestion admin des formations.
  */
 export async function registerAttendance(
 	input: RegisterAttendanceInput,

@@ -1,7 +1,7 @@
 import { db, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 
-export interface AuditLogInput {
+interface AuditLogInput {
 	actorUserId?: number | null;
 	action: string;
 	entityType: string;

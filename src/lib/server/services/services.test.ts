@@ -1,8 +1,18 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { testDb, truncateAllTables, closeTestDb } from '$lib/server/db/test-db';
 import * as schema from '$lib/server/db/schema';
-import { getSetting } from './settings';
-import { findMemberByEmail, getMembershipEnd, buildLookup, findPossibleDuplicates } from './members';
+import {
+	getSetting,
+	getDefaultMembershipAmount,
+	validateSettingValue,
+	FALLBACK_MEMBERSHIP_AMOUNT
+} from './settings';
+import {
+	findMemberByEmail,
+	getMembershipEnd,
+	findPossibleDuplicates,
+	effectiveMembershipEndSql
+} from './members';
 import { recordMembership } from './memberships';
 import {
 	recordRepair,
@@ -11,7 +21,7 @@ import {
 	resolveCo2SavedKg,
 	updateRepair
 } from './repairs';
-import { getCapacity, registerAttendance, unregisterAttendance } from './attendances';
+import { registerAttendance, unregisterAttendance } from './attendances';
 import { eq } from 'drizzle-orm';
 import { todayStr } from '$lib/dates';
 
@@ -70,6 +80,42 @@ describe('getSetting', () => {
 	it('retourne le fallback si la valeur est NULL', async () => {
 		await testDb.insert(schema.settings).values({ key: 'null_key', value: null });
 		expect(await getSetting('null_key', 'fallback', testDb)).toBe('fallback');
+	});
+});
+
+describe('getDefaultMembershipAmount', () => {
+	it('retombe sur 10.00 quand le paramètre n’existe pas', async () => {
+		expect(await getDefaultMembershipAmount(testDb)).toBe(FALLBACK_MEMBERSHIP_AMOUNT);
+		expect(FALLBACK_MEMBERSHIP_AMOUNT).toBe('10.00');
+	});
+
+	it('conserve la valeur vide explicitement saisie par l’association', async () => {
+		await testDb.insert(schema.settings).values({ key: 'default_membership_amount', value: '' });
+		expect(await getDefaultMembershipAmount(testDb)).toBe('');
+	});
+
+	it('retourne le montant configuré', async () => {
+		await testDb.insert(schema.settings).values({ key: 'default_membership_amount', value: '12.50' });
+		expect(await getDefaultMembershipAmount(testDb)).toBe('12.50');
+	});
+});
+
+describe('validateSettingValue', () => {
+	it('accepte un montant de cotisation vide, refuse 0, négatif et non numérique', () => {
+		expect(validateSettingValue('default_membership_amount', '')).toBeNull();
+		expect(validateSettingValue('default_membership_amount', '15')).toBeNull();
+		expect(validateSettingValue('default_membership_amount', '0')).not.toBeNull();
+		expect(validateSettingValue('default_membership_amount', '-3')).not.toBeNull();
+		expect(validateSettingValue('default_membership_amount', 'abc')).not.toBeNull();
+	});
+
+	it('garde les autres contrôles (durée, heures, CO2)', () => {
+		expect(validateSettingValue('default_membership_duration_months', '')).not.toBeNull();
+		expect(validateSettingValue('default_membership_duration_months', '12')).toBeNull();
+		expect(validateSettingValue('default_session_start', '25:00')).not.toBeNull();
+		expect(validateSettingValue('default_session_start', '14:00')).toBeNull();
+		expect(validateSettingValue('co2_factor_kg_per_kg', '-1')).not.toBeNull();
+		expect(validateSettingValue('cerfa_prefix', '')).toBeNull();
 	});
 });
 
@@ -159,130 +205,40 @@ describe('getMembershipEnd', () => {
 });
 
 // ---------------------------------------------------------------------------
-// members : buildLookup (règle anti-usurpation)
-// ---------------------------------------------------------------------------
-
-describe('buildLookup', () => {
-	it('retourne not_found si email inconnu', async () => {
-		const result = await buildLookup('inconnu@example.fr', 'DUPONT', testDb);
-		expect(result).toEqual({ status: 'not_found' });
-	});
-
-	it('retourne mismatch si email connu mais nom différent', async () => {
-		await createMember({ email: 'jean@example.fr', lastname: 'DUPONT' });
-		const result = await buildLookup('jean@example.fr', 'DURAND', testDb);
-		expect(result).toEqual({ status: 'mismatch' });
-	});
-
-	it('retourne mismatch si le nom ne correspond pas (casse ignorée)', async () => {
-		await createMember({ email: 'jean@example.fr', lastname: 'DUPONT' });
-		// "dupont" en minuscules doit matcher "DUPONT"
-		const result = await buildLookup('jean@example.fr', 'dupont', testDb);
-		expect(result.status).toBe('found');
-	});
-
-	it('retourne found avec les infos du membre si email + nom correspondent', async () => {
-		const member = await createMember({
-			email: 'jean@example.fr',
-			lastname: 'DUPONT',
-			firstname: 'Jean',
-			membershipEndsAt: '2027-01-01',
-			address: '1 rue de la Paix',
-			zip: '69000',
-			town: 'Lyon'
-		});
-		const result = await buildLookup('jean@example.fr', 'DUPONT', testDb);
-		expect(result.status).toBe('found');
-		if (result.status === 'found') {
-			expect(result.firstname).toBe('Jean');
-			expect(result.lastname).toBe('DUPONT');
-			expect(result.membershipEndsAt).toBe('2027-01-01');
-			expect(result.hasAddress).toBe(true);
-			expect(result.address).toBe('1 rue de la Paix');
-		}
-	});
-
-	it('cotisationAjour = true si la date de fin est dans le futur', async () => {
-		await createMember({
-			email: 'jean@example.fr',
-			lastname: 'DUPONT',
-			membershipEndsAt: '2099-12-31'
-		});
-		const result = await buildLookup('jean@example.fr', 'DUPONT', testDb);
-		expect(result.status).toBe('found');
-		if (result.status === 'found') {
-			expect(result.cotisationAjour).toBe(true);
-		}
-	});
-
-	it('cotisationAjour = false si la date de fin est dépassée', async () => {
-		await createMember({
-			email: 'jean@example.fr',
-			lastname: 'DUPONT',
-			membershipEndsAt: '2020-01-01'
-		});
-		const result = await buildLookup('jean@example.fr', 'DUPONT', testDb);
-		expect(result.status).toBe('found');
-		if (result.status === 'found') {
-			expect(result.cotisationAjour).toBe(false);
-		}
-	});
-
-	it('cotisationAjour = false si aucune date de fin', async () => {
-		await createMember({
-			email: 'jean@example.fr',
-			lastname: 'DUPONT',
-			membershipEndsAt: null
-		});
-		const result = await buildLookup('jean@example.fr', 'DUPONT', testDb);
-		expect(result.status).toBe('found');
-		if (result.status === 'found') {
-			expect(result.cotisationAjour).toBe(false);
-		}
-	});
-
-	it('hasAddress = false si adresse incomplète', async () => {
-		await createMember({
-			email: 'jean@example.fr',
-			lastname: 'DUPONT',
-			address: '1 rue de la Paix',
-			zip: null,
-			town: null
-		});
-		const result = await buildLookup('jean@example.fr', 'DUPONT', testDb);
-		expect(result.status).toBe('found');
-		if (result.status === 'found') {
-			expect(result.hasAddress).toBe(false);
-		}
-	});
-
-	it('utilise le max(fiche, cotisations) pour cotisationAjour', async () => {
-		const member = await createMember({
-			email: 'jean@example.fr',
-			lastname: 'DUPONT',
-			membershipEndsAt: '2020-01-01' // fiche expirée
-		});
-		// Mais une cotisation récente en base
-		await testDb.insert(schema.memberships).values({
-			memberId: member.id,
-			amount: '10.00',
-			startDate: '2026-01-01',
-			endDate: '2099-12-31'
-		});
-		const result = await buildLookup('jean@example.fr', 'DUPONT', testDb);
-		expect(result.status).toBe('found');
-		if (result.status === 'found') {
-			expect(result.cotisationAjour).toBe(true);
-			expect(result.membershipEndsAt).toBe('2099-12-31');
-		}
-	});
-});
-
-// ---------------------------------------------------------------------------
 // members : findPossibleDuplicates (alerte anti-doublon à la validation)
 // ---------------------------------------------------------------------------
 
+describe('effectiveMembershipEndSql (liste des membres)', () => {
+	it('retourne le plus grand de la colonne fiche et des cotisations, en une requête', async () => {
+		const both = await createMember({ email: 'a@x.fr', membershipEndsAt: '2025-01-01' });
+		const onlyColumn = await createMember({ email: 'b@x.fr', membershipEndsAt: '2026-03-01' });
+		const none = await createMember({ email: 'c@x.fr', membershipEndsAt: null });
+		await testDb.insert(schema.memberships).values([
+			{ memberId: both.id, amount: '10.00', startDate: '2025-06-01', endDate: '2026-06-01' },
+			{ memberId: both.id, amount: '10.00', startDate: '2024-06-01', endDate: '2025-06-01' },
+			{ memberId: onlyColumn.id, amount: '10.00', startDate: '2024-01-01', endDate: '2025-01-01' }
+		]);
+		const rows = await testDb
+			.select({ id: schema.members.id, end: effectiveMembershipEndSql() })
+			.from(schema.members);
+		const byId = new Map(rows.map((r) => [r.id, r.end]));
+		expect(byId.get(both.id)).toBe('2026-06-01');
+		expect(byId.get(onlyColumn.id)).toBe('2026-03-01');
+		expect(byId.get(none.id)).toBeNull();
+	});
+});
+
 describe('findPossibleDuplicates', () => {
+	it('le préfiltre SQL garde le même résultat : casse/espaces, email absent, emails lointains ignorés', async () => {
+		const sameName = await createMember({ email: null, firstname: ' JEAN ', lastname: 'dupont ' });
+		await createMember({ email: 'quelquun.de.totalement.different@example.fr', firstname: 'Zoé', lastname: 'ROUX' });
+		const sameLocal = await createMember({ email: 'Jean.Martin@AUTRE.org', firstname: 'Luc', lastname: 'MARTIN' });
+		const results = await findPossibleDuplicates(' jean.martin@mail.fr ', 'Jean', 'Dupont', testDb);
+		expect(results.map((r) => r.id).sort()).toEqual([sameName.id, sameLocal.id].sort());
+		expect(results.find((r) => r.id === sameLocal.id)?.reason).toContain('domaine différent');
+		expect(results.find((r) => r.id === sameName.id)?.reason).toContain('même nom complet');
+	});
+
 	it("détecte un même identifiant email avec un domaine différent", async () => {
 		const existing = await createMember({ email: 'jean@gmail.com', lastname: 'DUPONT' });
 		const results = await findPossibleDuplicates('jean@gmail.co', 'Jean', 'DUPONT', testDb);
@@ -703,68 +659,8 @@ describe('removeRepair', () => {
 });
 
 // ---------------------------------------------------------------------------
-// attendances : getCapacity, registerAttendance, unregisterAttendance
+// attendances : registerAttendance, unregisterAttendance
 // ---------------------------------------------------------------------------
-
-describe('getCapacity', () => {
-	it('retourne exists=false pour une séance inexistante', async () => {
-		const cap = await getCapacity(9999, testDb);
-		expect(cap.exists).toBe(false);
-		expect(cap.isFull).toBe(false);
-	});
-
-	it('retourne les infos d\'une séance repair sans jauge', async () => {
-		const session = await createSession({ type: 'repair' });
-		const cap = await getCapacity(session.id, testDb);
-		expect(cap.exists).toBe(true);
-		expect(cap.type).toBe('repair');
-		expect(cap.maxParticipants).toBeNull();
-		expect(cap.registeredCount).toBe(0);
-		expect(cap.isFull).toBe(false);
-	});
-
-	it('compte les inscrits', async () => {
-		const session = await createSession({ type: 'training', maxParticipants: 5 });
-		const m1 = await createMember({ email: 'a@a.fr' });
-		const m2 = await createMember({ email: 'b@b.fr' });
-
-		await testDb.insert(schema.attendances).values([
-			{ memberId: m1.id, sessionId: session.id },
-			{ memberId: m2.id, sessionId: session.id }
-		]);
-
-		const cap = await getCapacity(session.id, testDb);
-		expect(cap.registeredCount).toBe(2);
-		expect(cap.isFull).toBe(false);
-	});
-
-	it('isFull=true quand la jauge est atteinte', async () => {
-		const session = await createSession({ type: 'training', maxParticipants: 2 });
-		const m1 = await createMember({ email: 'a@a.fr' });
-		const m2 = await createMember({ email: 'b@b.fr' });
-
-		await testDb.insert(schema.attendances).values([
-			{ memberId: m1.id, sessionId: session.id },
-			{ memberId: m2.id, sessionId: session.id }
-		]);
-
-		const cap = await getCapacity(session.id, testDb);
-		expect(cap.registeredCount).toBe(2);
-		expect(cap.isFull).toBe(true);
-	});
-
-	it('isFull=false pour une séance repair même avec beaucoup d\'inscrits (pas de jauge)', async () => {
-		const session = await createSession({ type: 'repair', maxParticipants: null });
-		const m1 = await createMember({ email: 'a@a.fr' });
-
-		await testDb.insert(schema.attendances).values([
-			{ memberId: m1.id, sessionId: session.id }
-		]);
-
-		const cap = await getCapacity(session.id, testDb);
-		expect(cap.isFull).toBe(false);
-	});
-});
 
 describe('registerAttendance', () => {
 	it('inscrit un membre à une séance repair', async () => {

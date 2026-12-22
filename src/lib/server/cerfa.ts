@@ -8,12 +8,19 @@
  * séquentiel par année (obligation légale de traçabilité).
  */
 
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { PDFDocument, degrees, rgb, StandardFonts } from 'pdf-lib';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { formatCurrency, formatDate, formatCerfaRef, cerfaFilename } from '$lib/format';
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import { BusinessRuleError } from '$lib/server/services/errors';
 import { recordAuditLog } from '$lib/server/audit';
+import { paymentMethodLabel } from '$lib/constants';
+import { isoDate, todayStr } from '$lib/dates';
+
+/** Objet de l'association utilisé sur le reçu si le paramètre `assoc_object` est vide. */
+export const DEFAULT_ASSOC_OBJECT =
+	"association d'intérêt général — réparation, réutilisation, sensibilisation";
 
 /**
  * Nettoie une chaîne pour l'encodage WinAnsi utilisé par les polices PDF
@@ -36,6 +43,8 @@ export interface CerfaData {
 	assocTown: string;
 	assocSiret: string;
 	assocRna: string;
+	/** Objet de l'association (absent des anciens snapshots : repli sur la valeur par défaut). */
+	assocObject?: string;
 
 	// Donateur
 	donorFirstname: string;
@@ -53,6 +62,15 @@ export interface CerfaData {
 	cerfaNumber: number;
 	cerfaPrefix?: string;
 	year: number;
+
+	/** Date d'émission du reçu (ISO). Absente des anciens snapshots : voir resolveIssuedAt. */
+	issuedAt?: string;
+
+	/**
+	 * Annulation du reçu. Jamais stocké dans le snapshot (immuable) : ajouté à la
+	 * lecture depuis les colonnes du don, pour que le PDF régénéré porte la mention.
+	 */
+	cancelled?: { at: string; reason: string };
 }
 
 export interface AssocSettings {
@@ -64,6 +82,7 @@ export interface AssocSettings {
 	siret: string;
 	rna: string;
 	email: string;
+	object: string;
 	cerfaPrefix?: string;
 }
 
@@ -83,6 +102,7 @@ export async function getAssocSettings(database: DbOrTx = db): Promise<AssocSett
 		siret: map.get('assoc_siret') || '',
 		rna: map.get('assoc_rna') || '',
 		email: map.get('assoc_email') || '',
+		object: map.get('assoc_object') || DEFAULT_ASSOC_OBJECT,
 		cerfaPrefix: map.get('cerfa_prefix') || ''
 	};
 }
@@ -125,7 +145,8 @@ async function assignCerfaNumber(year: number, database: DbOrTx = db): Promise<n
 export function buildCerfaData(
 	donation: typeof schema.donations.$inferSelect,
 	settings: AssocSettings,
-	cerfaNumber: number
+	cerfaNumber: number,
+	issuedAt: string = todayStr()
 ): { data: CerfaData; year: number } {
 	const year = parseInt(donation.donationDate.slice(0, 4), 10);
 	return {
@@ -138,6 +159,7 @@ export function buildCerfaData(
 			assocTown: settings.town,
 			assocSiret: settings.siret,
 			assocRna: settings.rna,
+			assocObject: settings.object || DEFAULT_ASSOC_OBJECT,
 			donorFirstname: donation.donorFirstname,
 			donorLastname: donation.donorLastname,
 			donorAddress: donation.donorAddress || '',
@@ -148,9 +170,23 @@ export function buildCerfaData(
 			paymentMethod: donation.paymentMethod || 'especes',
 			cerfaNumber,
 			cerfaPrefix: settings.cerfaPrefix ?? '',
-			year
+			year,
+			issuedAt
 		}
 	};
+}
+
+/**
+ * Date d'émission d'un reçu : issuedAt du snapshot, sinon date de génération
+ * enregistrée sur le don (anciens snapshots, convertie en ISO UTC), sinon date du don.
+ */
+export function resolveIssuedAt(
+	data: Pick<CerfaData, 'issuedAt' | 'donationDate'>,
+	generatedAt: Date | null | undefined
+): string {
+	if (data.issuedAt) return data.issuedAt;
+	if (generatedAt) return isoDate(generatedAt);
+	return data.donationDate;
 }
 
 /**
@@ -206,6 +242,14 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 		color: black
 	});
 
+	if (data.cancelled) {
+		drawText(
+			`REÇU ANNULÉ le ${formatDate(data.cancelled.at, 'long')} — ${data.cancelled.reason}`.slice(0, 110),
+			{ x: leftMargin, y: y + 6, size: 9, font: fontBold, color: rgb(0.75, 0.1, 0.1) }
+		);
+		y -= 10;
+	}
+
 	// Ligne de séparation
 	page.drawLine({
 		start: { x: leftMargin, y },
@@ -224,7 +268,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 		`Adresse : ${data.assocAddress}, ${data.assocZip} ${data.assocTown}`,
 		...(data.assocSiret ? [`SIRET : ${data.assocSiret}`] : []),
 		...(data.assocRna ? [`N° RNA : ${data.assocRna}`] : []),
-		"Objet : association d'intérêt général — réparation, réutilisation, sensibilisation"
+		`Objet : ${data.assocObject || DEFAULT_ASSOC_OBJECT}`
 	];
 
 	for (const line of assocLines) {
@@ -267,7 +311,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 
 	const donLines = [
 		`Date du don : ${donationDateFr}`,
-		`Forme du don : don manuel (${data.paymentMethod || 'especes'})`,
+		`Forme du don : don manuel (${paymentMethodLabel(data.paymentMethod || 'especes')})`,
 		`Montant du don : ${amountStr}`,
 		``,
 		`Nature du don : versement sans contrepartie directe ou indirecte`,
@@ -293,7 +337,7 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 	});
 	y -= 20;
 
-	drawText('Fait à ' + data.assocTown + ', le ' + donationDateFr, {
+	drawText('Fait à ' + data.assocTown + ', le ' + formatDate(data.issuedAt || data.donationDate, 'long'), {
 		x: leftMargin,
 		y,
 		size: 10,
@@ -334,11 +378,24 @@ export async function generateCerfaPdf(data: CerfaData): Promise<Buffer> {
 		{ x: leftMargin, y: 36, size: 7, font: fontRegular, color: gray }
 	);
 
+	if (data.cancelled) {
+		// Filigrane diagonal : le reçu reste consultable mais n'a plus de valeur fiscale.
+		drawText('ANNULÉ', {
+			x: 110,
+			y: 270,
+			size: 110,
+			font: fontBold,
+			color: rgb(0.85, 0.15, 0.15),
+			opacity: 0.35,
+			rotate: degrees(40)
+		});
+	}
+
 	const pdfBytes = await pdfDoc.save();
 	return Buffer.from(pdfBytes);
 }
 
-export interface CerfaDocument {
+interface CerfaDocument {
 	cerfaNumber: number;
 	year: number;
 	data: CerfaData;
@@ -422,6 +479,51 @@ export async function generateCerfaForDonation(
 	});
 }
 
+/**
+ * Annule un reçu émis (audit `cerfa.cancelled`). Le numéro reste au registre et
+ * n'est jamais réattribué ; le don est exclu des totaux. Motif obligatoire.
+ */
+export async function cancelCerfaForDonation(
+	donationId: number,
+	reason: string,
+	options: { actorUserId?: number | null; database?: DbOrTx } = {}
+): Promise<void> {
+	const trimmed = reason.trim();
+	if (!trimmed) throw new BusinessRuleError("Le motif d'annulation est obligatoire", 400);
+	if (trimmed.length > 500) throw new BusinessRuleError("Motif d'annulation trop long", 400);
+	await withTransaction(options.database ?? db, async (tx) => {
+		const [donation] = await tx
+			.select()
+			.from(schema.donations)
+			.where(eq(schema.donations.id, donationId))
+			.limit(1)
+			.for('update');
+		if (!donation) throw new BusinessRuleError('Don introuvable', 404);
+		if (donation.cerfaNumber === null) {
+			throw new BusinessRuleError("Aucun reçu fiscal n'a été émis pour ce don", 409);
+		}
+		if (donation.cancelledAt) throw new BusinessRuleError('Ce reçu est déjà annulé', 409);
+		await tx
+			.update(schema.donations)
+			.set({ cancelledAt: new Date(), cancellationReason: trimmed })
+			.where(eq(schema.donations.id, donationId));
+		await recordAuditLog(
+			{
+				actorUserId: options.actorUserId,
+				action: 'cerfa.cancelled',
+				entityType: 'donation',
+				entityId: donationId,
+				metadata: {
+					cerfaNumber: donation.cerfaNumber,
+					year: donation.cerfaYear,
+					reason: trimmed
+				}
+			},
+			tx
+		);
+	});
+}
+
 /** Recharge le snapshot immuable ; les anciens reçus sans snapshot restent lisibles. */
 export async function getCerfaDocument(
 	donationId: number,
@@ -435,9 +537,27 @@ export async function getCerfaDocument(
 	if (!donation) throw new Error('Don introuvable');
 	if (donation.cerfaNumber === null) throw new Error('Reçu fiscal non généré pour ce don');
 
-	const data = donation.cerfaSnapshot
+	const stored = donation.cerfaSnapshot
 		? (donation.cerfaSnapshot as CerfaData)
-		: buildCerfaData(donation, await getAssocSettings(database), donation.cerfaNumber).data;
+		: buildCerfaData(
+				donation,
+				await getAssocSettings(database),
+				donation.cerfaNumber,
+				resolveIssuedAt({ donationDate: donation.donationDate }, donation.cerfaGeneratedAt)
+			).data;
+	// Anciens snapshots sans issuedAt : date de génération du reçu, sinon date du don.
+	const data: CerfaData = {
+		...stored,
+		issuedAt: resolveIssuedAt(stored, donation.cerfaGeneratedAt),
+		...(donation.cancelledAt
+			? {
+					cancelled: {
+						at: isoDate(donation.cancelledAt),
+						reason: donation.cancellationReason ?? ''
+					}
+				}
+			: {})
+	};
 	const year = donation.cerfaYear ?? data.year;
 	const pdfBuffer = await generateCerfaPdf(data);
 	return {

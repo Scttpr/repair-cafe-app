@@ -2,14 +2,15 @@ import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { desc, eq, sql, gte } from 'drizzle-orm';
 import { assertAuthorized, authorize } from '$lib/server/guards';
-import { canManageFinances, canReadFinances } from '$lib/server/roles';
+import { parseYear } from '$lib/params';
+import { todayStr } from '$lib/dates';
 import { sendMembershipReminders } from '$lib/server/services/notifications';
 import { sendMembershipReminderEmail } from '$lib/server/email';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ url, locals }) => {
-	assertAuthorized(locals.user, canReadFinances);
-	const year = parseInt(url.searchParams.get('year') || new Date().getFullYear().toString(), 10);
+	assertAuthorized(locals.user);
+	const year = parseYear(url.searchParams.get('year'), Number(todayStr().slice(0, 4)));
 
 	const membershipsList = await db
 		.select({
@@ -58,7 +59,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 
 export const actions: Actions = {
 	sendReminders: async ({ locals }) => {
-		const denied = authorize(locals.user, canManageFinances);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 		const reminders = await sendMembershipReminders(sendMembershipReminderEmail);
 		return { success: true, reminders };

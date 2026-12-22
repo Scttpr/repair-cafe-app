@@ -1,10 +1,10 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { BusinessRuleError } from './errors';
 import { getSetting } from './settings';
 
-export interface RecordRepairInput {
+interface RecordRepairInput {
 	sessionId?: number | null;
 	memberId?: number | null;
 	tableId?: number | null;
@@ -74,9 +74,8 @@ async function assertRepairLinks(
 }
 
 /**
- * Enregistre une fiche réparation. Service partagé par la feuille de séance,
- * le formulaire d'accueil et l'inscription publique — une seule implémentation
- * de la création.
+ * Enregistre une fiche réparation. Service partagé par la feuille de séance
+ * et le formulaire d'accueil — une seule implémentation de la création.
  */
 export async function recordRepair(
 	input: RecordRepairInput,
@@ -205,3 +204,13 @@ export async function assignRepairer(
 			.where(eq(schema.repairs.id, repairId));
 	});
 }
+
+/**
+ * Date de référence d'une réparation pour les statistiques annuelles : la
+ * date de la séance si elle est rattachée, sinon la date de création.
+ * Exige un `leftJoin` sur `schema.sessions` dans la requête appelante.
+ */
+export const repairReferenceDate = sql<string>`coalesce(${schema.sessions.date}, ${schema.repairs.createdAt}::date)`;
+
+/** Année de la date de référence d'une réparation (cf. repairReferenceDate). */
+export const repairReferenceYear = sql<number>`extract(year from ${repairReferenceDate})::int`;

@@ -1,13 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { USER_ROLE_LABELS } from '$lib/constants';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	let loading = $state(false);
 	let activeTab = $state<'association' | 'users'>('association');
-
-	const roleLabels = USER_ROLE_LABELS;
 
 	const settingLabels: Record<string, string> = {
 		assoc_name: "Nom d'affichage",
@@ -18,6 +15,7 @@
 		assoc_email: 'Email de contact',
 		assoc_siret: 'SIRET',
 		assoc_rna: 'N° RNA',
+		assoc_object: "Objet de l'association (reçus fiscaux)",
 		cerfa_prefix: 'Préfixe reçus fiscaux',
 		default_membership_amount: 'Cotisation par défaut (€)',
 		default_membership_duration_months: "Durée d'adhésion (mois)",
@@ -43,7 +41,7 @@
 		{/if}
 		{#if form?.success}
 			<div class="rounded-lg bg-green-50 border border-green-200 px-4 py-3 text-sm text-green-700" role="alert">
-				{form.settingsUpdated ? 'Paramètres enregistrés.' : form.userAdded ? 'Utilisateur ajouté.' : 'Modification enregistrée.'}
+				{form.settingsUpdated ? 'Paramètres enregistrés.' : form.userAdded ? 'Utilisateur ajouté.' : form.userLinked ? 'Compte lié à la fiche membre.' : 'Modification enregistrée.'}
 			</div>
 		{/if}
 
@@ -91,6 +89,30 @@
 					</div>
 				</section>
 
+				<!-- Reçus fiscaux -->
+				<section class="card p-6 space-y-4">
+					<h2 class="text-xl font-black text-primary">Reçus fiscaux (CERFA)</h2>
+					<div class="grid grid-cols-1 gap-4">
+						{#each data.settings.cerfa as s (s.key)}
+							<div>
+								<label for="setting_{s.key}" class="label">{settingLabels[s.key] || s.key}</label>
+								{#if s.key === 'assoc_object'}
+									<textarea id="setting_{s.key}" name="setting_{s.key}" rows="2" class="input" value={s.value || ''}></textarea>
+									<p class="text-xs text-primary/60 mt-1">
+										Optionnel. Si vide, le reçu indique : « association d'intérêt général — réparation,
+										réutilisation, sensibilisation ». Les reçus déjà émis ne changent pas.
+									</p>
+								{:else}
+									<input type="text" id="setting_{s.key}" name="setting_{s.key}" class="input" value={s.value || ''} />
+									<p class="text-xs text-primary/60 mt-1">
+										Préfixe du numéro d'ordre, figé à l'émission de chaque reçu.
+									</p>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</section>
+
 				<!-- Valeurs par défaut -->
 				<section class="card p-6 space-y-4">
 					<h2 class="text-xl font-black text-primary">Valeurs par défaut</h2>
@@ -117,7 +139,10 @@
 				<section class="card overflow-hidden">
 					<div class="px-6 py-4 border-b border-lavender">
 						<h2 class="text-xl font-black text-primary">Utilisateurs de l'application</h2>
-						<p class="text-xs text-primary/60 mt-1">Ils reçoivent un magic link par email pour se connecter.</p>
+						<p class="text-xs text-primary/60 mt-1">
+							Chaque compte appartient à un membre du bureau actif et donne accès à toute
+							l'application. Connexion par lien magique envoyé par email.
+						</p>
 					</div>
 					<ul class="divide-y divide-lavender">
 						{#each data.users as user (user.id)}
@@ -127,21 +152,38 @@
 									<p class="text-xs text-primary/40">{user.email}</p>
 									{#if user.member}
 										<p class="text-xs text-primary/40">
-											Fiche : {user.member.firstname}
-											{user.member.lastname}
+											Fiche : <a class="underline" href="/admin/members/{user.member.id}">{user.member.firstname}
+											{user.member.lastname}</a>
+											{#if !user.memberEligible}
+												<span class="text-accent-700">— n'est plus membre du bureau actif</span>
+											{/if}
 										</p>
+									{:else if user.memberId}
+										<p class="text-xs text-accent-700">Fiche membre archivée</p>
+									{:else}
+										<p class="text-xs text-accent-700">Non lié à une fiche</p>
+										{#if data.eligibleMembers.length > 0}
+											<form method="POST" action="?/linkMember" use:enhance class="mt-2 flex items-center gap-2">
+												<input type="hidden" name="userId" value={user.id} />
+												<label for="link-member-{user.id}" class="sr-only">Fiche à lier</label>
+												<select id="link-member-{user.id}" name="memberId" required class="input text-xs py-1">
+													<option value="" disabled selected>Lier à une fiche du bureau…</option>
+													{#each data.eligibleMembers as m (m.id)}
+														<option value={m.id}>{m.firstname} {m.lastname}</option>
+													{/each}
+												</select>
+												<button type="submit" class="btn-ghost text-xs px-2 py-1">Lier</button>
+											</form>
+										{/if}
 									{/if}
 								</div>
 								<div class="flex items-center gap-3 shrink-0">
-									<span class="badge {user.role === 'admin' ? 'bg-primary-50 text-primary' : user.role === 'treasurer' ? 'bg-green-50 text-green-700' : 'bg-lavender text-primary/70'}">
-										{roleLabels[user.role]}
-									</span>
 									{#if user.active}
 										<span class="badge badge-active">Actif</span>
 									{:else}
 										<span class="badge badge-draft">Désactivé</span>
 									{/if}
-									{#if user.id !== data.user?.id}
+									{#if user.id !== data.user?.id && (user.active || user.memberEligible)}
 										<form method="POST" action="?/toggleUser" use:enhance>
 											<input type="hidden" name="userId" value={user.id} />
 											<input type="hidden" name="active" value={!user.active} />
@@ -213,8 +255,13 @@
 
 					<div class="mt-4 text-xs text-primary/60 space-y-1">
 						<p>
-							Seuls les membres du bureau actifs peuvent avoir un compte : le rôle
-							<strong>Administrateur</strong> est attribué automatiquement.
+							Seuls les membres du bureau actifs peuvent avoir un compte, et tout compte a
+							tous les droits.
+						</p>
+						<p>
+							Le compte suit la fiche : si elle n'est plus « Bureau », plus active ou est
+							archivée, le compte est désactivé automatiquement. Il n'est jamais réactivé
+							sans action de votre part.
 						</p>
 						<p>
 							Email et nom sont repris de la fiche membre si les champs sont laissés vides.

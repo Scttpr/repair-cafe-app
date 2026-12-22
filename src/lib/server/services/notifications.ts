@@ -2,9 +2,7 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { isoDate, todayStr } from '$lib/dates';
-import type { SessionConfirmationEmailData } from '$lib/server/emails/session-confirmation';
 import type { MembershipReminderEmailData } from '$lib/server/emails/membership-reminder';
-import { getMembershipEnd } from './members';
 
 export interface NotificationKey {
 	type: string;
@@ -48,57 +46,47 @@ export async function sendNotificationOnce(
 	});
 }
 
-export type SessionConfirmationSender = (
-	email: string,
-	data: Omit<SessionConfirmationEmailData, 'assocName'>
-) => Promise<void>;
+/** Fenêtre de relance avant expiration : fin d'adhésion dans [aujourd'hui, aujourd'hui + N jours]. */
+export const MEMBERSHIP_REMINDER_BEFORE_DAYS = 30;
+/** Fenêtre de relance après expiration : fin dans [aujourd'hui - N jours, aujourd'hui[. Au-delà, plus de relance. */
+export const MEMBERSHIP_REMINDER_AFTER_DAYS = 60;
 
-export async function notifySessionConfirmation(
-	input: {
-		attendanceId: number;
-		email: string;
-		firstname: string;
-		sessionDate: string;
-		sessionLocation: string | null;
-		sessionLabel: string | null;
-		isTraining: boolean;
-	},
-	sendEmail: SessionConfirmationSender,
-	database: DbOrTx = db
-): Promise<'sent' | 'duplicate'> {
-	return sendNotificationOnce(
-		{
-			type: 'session_confirmation',
-			entityType: 'attendance',
-			entityId: input.attendanceId,
-			period: input.sessionDate
-		},
-		() =>
-			sendEmail(input.email, {
-				firstname: input.firstname,
-				sessionDate: input.sessionDate,
-				sessionLocation: input.sessionLocation,
-				sessionLabel: input.sessionLabel,
-				isTraining: input.isTraining
-			}),
-		database
-	);
-}
+export const MEMBERSHIP_REMINDER_BEFORE = 'membership_reminder_before';
+export const MEMBERSHIP_REMINDER_AFTER = 'membership_reminder_after';
+/** Ancien type unique (avant séparation) : compte comme « before » déjà envoyé pour la même période. */
+const LEGACY_MEMBERSHIP_REMINDER = 'membership_reminder';
 
-export interface MembershipReminderRecipient {
+type MembershipReminderType = typeof MEMBERSHIP_REMINDER_BEFORE | typeof MEMBERSHIP_REMINDER_AFTER;
+
+interface MembershipReminderRecipient {
 	memberId: number;
 	email: string;
 	firstname: string;
 	membershipEndsAt: string;
+	type: MembershipReminderType;
+}
+
+function addDays(date: string, days: number): string {
+	return isoDate(new Date(new Date(`${date}T00:00:00Z`).getTime() + days * 24 * 60 * 60 * 1000));
 }
 
 export async function findMembershipReminderRecipients(
 	today = todayStr(),
 	database: DbOrTx = db
 ): Promise<MembershipReminderRecipient[]> {
-	const members = await database
-		.select()
+	const upper = addDays(today, MEMBERSHIP_REMINDER_BEFORE_DAYS);
+	const lower = addDays(today, -MEMBERSHIP_REMINDER_AFTER_DAYS);
+	// Fin effective = max(fiche membre, cotisations), calculée en une requête agrégée.
+	const effectiveEnd = sql<string>`greatest(${schema.members.membershipEndsAt}, max(${schema.memberships.endDate}))`;
+	const rows = await database
+		.select({
+			memberId: schema.members.id,
+			email: schema.members.email,
+			firstname: schema.members.firstname,
+			end: sql<string>`${effectiveEnd}::text`
+		})
 		.from(schema.members)
+		.leftJoin(schema.memberships, eq(schema.memberships.memberId, schema.members.id))
 		.where(
 			and(
 				eq(schema.members.status, 'active'),
@@ -106,29 +94,25 @@ export async function findMembershipReminderRecipients(
 				eq(schema.members.consentEmail, true),
 				isNotNull(schema.members.email)
 			)
-		);
-	const limit = isoDate(
-		new Date(new Date(`${today}T00:00:00Z`).getTime() + 30 * 24 * 60 * 60 * 1000)
-	);
+		)
+		.groupBy(schema.members.id)
+		.having(sql`${effectiveEnd} between ${lower}::date and ${upper}::date`);
+
 	const recipients: MembershipReminderRecipient[] = [];
-	for (const member of members) {
-		if (!member.email) continue;
-		const end = await getMembershipEnd(member.id, member.membershipEndsAt, database);
-		// Inclut les expirations passées : la clé de déduplication évite de relancer
-		// plusieurs fois pour la même période d'adhésion.
-		if (end && end <= limit) {
-			recipients.push({
-				memberId: member.id,
-				email: member.email,
-				firstname: member.firstname,
-				membershipEndsAt: end
-			});
-		}
+	for (const row of rows) {
+		if (!row.email) continue;
+		recipients.push({
+			memberId: row.memberId,
+			email: row.email,
+			firstname: row.firstname,
+			membershipEndsAt: row.end,
+			type: row.end < today ? MEMBERSHIP_REMINDER_AFTER : MEMBERSHIP_REMINDER_BEFORE
+		});
 	}
 	return recipients;
 }
 
-export type MembershipReminderSender = (
+type MembershipReminderSender = (
 	email: string,
 	data: Omit<MembershipReminderEmailData, 'assocName'>
 ) => Promise<void>;
@@ -140,14 +124,35 @@ export async function sendMembershipReminders(
 	const database = options.database ?? db;
 	const today = options.today ?? todayStr();
 	const recipients = await findMembershipReminderRecipients(today, database);
+
+	// Anciens logs (type unique) : une relance déjà envoyée pour une période
+	// compte comme « before » faite, pour éviter un doublon après déploiement.
+	const legacyRows = await database
+		.select({ entityId: schema.notificationLogs.entityId, period: schema.notificationLogs.period })
+		.from(schema.notificationLogs)
+		.where(
+			and(
+				eq(schema.notificationLogs.type, LEGACY_MEMBERSHIP_REMINDER),
+				eq(schema.notificationLogs.entityType, 'member')
+			)
+		);
+	const legacy = new Set(legacyRows.map((r) => `${r.entityId}:${r.period}`));
+
 	let sent = 0;
 	let duplicates = 0;
 	let failed = 0;
 	for (const recipient of recipients) {
+		if (
+			recipient.type === MEMBERSHIP_REMINDER_BEFORE &&
+			legacy.has(`${recipient.memberId}:${recipient.membershipEndsAt}`)
+		) {
+			duplicates++;
+			continue;
+		}
 		try {
 			const status = await sendNotificationOnce(
 				{
-					type: 'membership_reminder',
+					type: recipient.type,
 					entityType: 'member',
 					entityId: recipient.memberId,
 					period: recipient.membershipEndsAt

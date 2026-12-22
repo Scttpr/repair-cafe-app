@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { PAYMENT_METHODS } from '$lib/constants';
+	import { PAYMENT_METHODS, MEMBER_STATUS_LABELS } from '$lib/constants';
 	import { addMonths } from '$lib/dates';
 	import type { ActionData, PageData } from './$types';
 
@@ -68,8 +68,10 @@
 			<label for="memberId" class="label">Membre <span class="text-red-500">*</span></label>
 			<select id="memberId" name="memberId" bind:value={memberId} required class="input">
 				<option value="">— Sélectionner un membre —</option>
-				{#each data.activeMembers as m}
-					<option value={m.id}>{m.lastname} {m.firstname}</option>
+				{#each data.members as m (m.id)}
+					<option value={String(m.id)}>
+						{m.lastname} {m.firstname}{m.status !== 'active' ? ` (${MEMBER_STATUS_LABELS[m.status] ?? m.status})` : ''}
+					</option>
 				{/each}
 			</select>
 			<p class="text-xs text-primary/40 mt-1">

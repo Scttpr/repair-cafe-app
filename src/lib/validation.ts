@@ -4,6 +4,15 @@
  */
 
 import { z } from 'zod';
+import { ATTENDANCE_ROLE_VALUES, PAYMENT_METHODS, REPAIR_CATEGORIES } from '$lib/constants';
+
+/**
+ * Énumérations dérivées de constants.ts (source unique). Elles ne contraignent
+ * que la saisie : les données importées existantes (catégories hors liste)
+ * restent lisibles et affichées telles quelles.
+ */
+const paymentMethodSchema = z.enum(PAYMENT_METHODS.map((m) => m.value) as [string, ...string[]]);
+const repairCategorySchema = z.enum(REPAIR_CATEGORIES.map((c) => c.value) as [string, ...string[]]);
 
 // ---------------------------------------------------------------------------
 // Membres
@@ -35,7 +44,6 @@ export const memberSchema = z.object({
 	town: z.string().max(100).optional().nullable(),
 	status: memberStatusSchema.default('draft'),
 	role: memberRoleSchema.default('member'),
-	membershipEndsAt: isoDateSchema.optional().nullable(),
 	consentEmail: z.boolean().default(false),
 	consentSms: z.boolean().default(false),
 	notes: z.string().max(2000).optional().nullable()
@@ -52,7 +60,7 @@ export const membershipSchema = z.object({
 	endDate: isoDateSchema,
 	paymentDate: isoDateSchema.optional().nullable(),
 	label: z.string().max(200).optional().nullable(),
-	paymentMethod: z.string().max(50).optional().nullable(),
+	paymentMethod: paymentMethodSchema.optional().nullable(),
 	notes: z.string().max(1000).optional().nullable()
 }).refine((data) => data.endDate > data.startDate, {
 	message: 'La fin de cotisation doit être postérieure à son début',
@@ -94,7 +102,7 @@ const repairResultSchema = z.enum([
 
 export const quickRepairSchema = z.object({
 	objectDescription: z.string().min(1, "Description de l'objet requise").max(200),
-	category: z.string().max(50).optional().nullable(),
+	category: repairCategorySchema.optional().nullable(),
 	memberId: z.coerce.number().int().positive().optional().nullable(),
 	sessionId: z.coerce.number().int().positive().optional().nullable(),
 	tableId: z.coerce.number().int().positive().optional().nullable(),
@@ -111,8 +119,6 @@ export const repairDetailsSchema = quickRepairSchema.refine(
 	(data) => !data.tableId || Boolean(data.sessionId),
 	{ message: 'Séance requise avec une table', path: ['sessionId'] }
 );
-
-export type RepairDetailsInput = z.input<typeof repairDetailsSchema>;
 
 /** Attribution d'un réparateur à une fiche réparation. */
 export const repairAssignSchema = z.object({
@@ -143,7 +149,7 @@ export const tableAssignmentSchema = z.object({
 
 export const attendanceSchema = z.object({
 	memberId: z.coerce.number().int().positive('Membre requis'),
-	role: z.string().max(50).optional().nullable()
+	role: z.enum(ATTENDANCE_ROLE_VALUES, { message: 'Rôle de présence invalide' }).optional().nullable()
 });
 
 // ---------------------------------------------------------------------------
@@ -160,26 +166,9 @@ export const donationSchema = z.object({
 	donorTown: z.string().max(100).optional().nullable(),
 	amount: z.coerce.number().positive('Montant invalide').max(1000000, 'Montant trop élevé'),
 	donationDate: isoDateSchema,
-	paymentMethod: z.string().max(50).optional().nullable(),
+	paymentMethod: paymentMethodSchema.optional().nullable(),
 	notes: z.string().max(1000).optional().nullable()
 });
-
-// ---------------------------------------------------------------------------
-// Inscription publique (QR code / formulaire)
-// ---------------------------------------------------------------------------
-
-export const inscriptionSchema = z.object({
-	firstname: z.string().min(1, 'Prénom requis').max(100),
-	lastname: z.string().min(1, 'Nom requis').max(100),
-	email: z.string().email('Email invalide').min(1, 'Email requis'),
-	sessionId: z.coerce.number().int().positive('Séance requise'),
-	objectDescription: z.string().max(300).optional(),
-	category: z.string().max(50).optional(),
-	consentEmail: z.boolean().default(false),
-	notes: z.string().max(1000).optional()
-});
-
-export type InscriptionInput = z.input<typeof inscriptionSchema>;
 
 // ---------------------------------------------------------------------------
 // Accueil en permanence (parcours public d'arrivée en étapes)
@@ -214,14 +203,11 @@ export const accueilSchema = z.object({
 	town: z.string().max(100).optional(),
 	consentEmail: z.boolean().default(false),
 	cotisationAmount: optionalAmount(100000),
-	cotisationPaymentMethod: z.string().max(50).optional(),
+	cotisationPaymentMethod: paymentMethodSchema.optional(),
 	donAmount: optionalAmount(1000000),
-	donPaymentMethod: z.string().max(50).optional(),
-	donAddress: z.string().max(300).optional(),
-	donZip: z.string().max(10).optional(),
-	donTown: z.string().max(100).optional(),
+	donPaymentMethod: paymentMethodSchema.optional(),
 	objectDescription: z.string().min(1, "Description de l'objet requise").max(300),
-	category: z.string().max(50).optional(),
+	category: repairCategorySchema.optional(),
 	breakageDescription: z.string().max(1000).optional()
 });
 
@@ -240,17 +226,17 @@ export const arrivalValidationSchema = z.object({
 	town: z.string().max(100).optional(),
 	consentEmail: z.boolean().default(false),
 	cotisationAmount: optionalAmount(100000),
-	cotisationPaymentMethod: z.string().max(50).optional(),
+	cotisationPaymentMethod: paymentMethodSchema.optional(),
 	cotisationStartDate: isoDateSchema,
 	cotisationEndDate: isoDateSchema,
 	cotisationPaymentDate: isoDateSchema.optional(),
 	donAmount: optionalAmount(1000000),
-	donPaymentMethod: z.string().max(50).optional(),
+	donPaymentMethod: paymentMethodSchema.optional(),
 	donAddress: z.string().max(300).optional(),
 	donZip: z.string().max(10).optional(),
 	donTown: z.string().max(100).optional(),
 	objectDescription: z.string().min(1, "Description de l'objet requise").max(300),
-	category: z.string().max(50).optional(),
+	category: repairCategorySchema.optional(),
 	breakageDescription: z.string().max(1000).optional(),
 	notes: z.string().max(2000).optional()
 }).refine((data) => data.cotisationEndDate > data.cotisationStartDate, {
@@ -291,7 +277,6 @@ export function memberFormInput(formData: FormData) {
 		town: formData.get('town')?.toString().trim() || null,
 		status: formData.get('status')?.toString() || 'draft',
 		role: formData.get('role')?.toString() || 'member',
-		membershipEndsAt: formData.get('membershipEndsAt')?.toString() || null,
 		consentEmail: formData.get('consentEmail') === 'on',
 		consentSms: formData.get('consentSms') === 'on',
 		notes: formData.get('notes')?.toString().trim() || null

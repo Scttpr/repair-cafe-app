@@ -102,6 +102,8 @@ test('accueil QR : parcours à étapes d’un nouveau visiteur puis validation e
 	await expect(page.getByRole('heading', { name: 'Vérifiez votre boîte mail' })).toBeVisible();
 	const magicToken = await pollMagicLinkToken(adminEmail);
 	await gotoHydrated(page, `/auth/verify?token=${magicToken}`);
+	// Le GET ne consomme pas le lien : la connexion exige un clic de confirmation.
+	await page.getByRole('button', { name: 'Me connecter' }).click();
 	await expect(page.getByRole('heading', { name: 'Tableau de bord' })).toBeVisible();
 
 	const [orientation] = await withDb(
@@ -261,6 +263,8 @@ test('accueil QR : une fiche proche est signalée à la validation (anti-doublon
 	await expect(page.getByRole('heading', { name: 'Vérifiez votre boîte mail' })).toBeVisible();
 	const magicToken = await pollMagicLinkToken(adminEmail);
 	await gotoHydrated(page, `/auth/verify?token=${magicToken}`);
+	// Le GET ne consomme pas le lien : la connexion exige un clic de confirmation.
+	await page.getByRole('button', { name: 'Me connecter' }).click();
 	await expect(page.getByRole('heading', { name: 'Tableau de bord' })).toBeVisible();
 
 	// La page de validation alerte sur la fiche proche, avec lien vers elle.

@@ -78,6 +78,12 @@
 		<h2 class="font-black text-primary mb-4">Reçu fiscal {year}</h2>
 
 		{#if donation.cerfaNumber}
+			{#if donation.cancelledAt}
+				<div class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 mb-4">
+					<p class="font-medium">Reçu annulé — {donation.cancellationReason}</p>
+					<a href="/admin/donations/{donation.id}" class="underline">Voir le don (duplication pour correction)</a>
+				</div>
+			{/if}
 			<div class="flex items-center gap-3 mb-4">
 				<span class="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
 					<svg class="w-5 h-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -100,7 +106,9 @@
 					Télécharger le PDF
 				</a>
 
-				{#if donation.donorEmail}
+				<a href="/admin/donations/{donation.id}" class="btn-outline text-sm">Gérer le don</a>
+
+				{#if donation.donorEmail && !donation.cancelledAt}
 					<form method="POST" action="?/sendEmail" use:enhance={() => {
 						loading = true;
 						return async ({ update }) => { await update(); loading = false; };
@@ -141,6 +149,10 @@
 					{loading ? 'Génération...' : 'Générer le reçu fiscal'}
 				</button>
 			</form>
+			<p class="text-xs text-primary/60 mt-3">
+				Une erreur de saisie ? <a href="/admin/donations/{donation.id}" class="text-primary underline">Modifier ou supprimer le don</a>
+				tant que le reçu n'est pas généré.
+			</p>
 		{/if}
 	</section>
 

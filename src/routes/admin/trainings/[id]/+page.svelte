@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { formatDate, formatTimeRange } from '$lib/format';
+	import { ATTENDANCE_ROLES, attendanceRoleLabel } from '$lib/constants';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
+	const trainingRoles = ATTENDANCE_ROLES.filter((r) => r.group === 'formation');
 	const training = $derived(data.training);
 	let loading = $state(false);
 	let editOpen = $state(false);
@@ -41,11 +43,9 @@
 				{/if}
 			</div>
 		</div>
-		{#if data.permissions.manageMembers}
-			<button type="button" class="btn-outline text-sm" onclick={() => (editOpen = !editOpen)}>
-				{editOpen ? 'Fermer' : 'Modifier'}
-			</button>
-		{/if}
+		<button type="button" class="btn-outline text-sm" onclick={() => (editOpen = !editOpen)}>
+			{editOpen ? 'Fermer' : 'Modifier'}
+		</button>
 	</div>
 
 	{#if form?.error}
@@ -77,7 +77,7 @@
 	</div>
 
 	<!-- Formulaire d'édition -->
-	{#if editOpen && data.permissions.manageMembers}
+	{#if editOpen}
 		<form
 			method="POST"
 			action="?/update"
@@ -129,20 +129,16 @@
 				<textarea id="edit-notes" name="notes" rows="3" class="input">{training.notes ?? ''}</textarea>
 			</div>
 			<div class="flex items-center justify-between gap-3">
-				{#if data.permissions.delete}
-					{#if confirmDelete}
-						<span class="flex items-center gap-2">
-							<span class="text-sm text-red-700">Confirmer ?</span>
-							<button type="submit" formaction="?/delete" class="btn-danger text-xs">Oui, supprimer</button>
-							<button type="button" class="btn-ghost text-xs" onclick={() => (confirmDelete = false)}>Non</button>
-						</span>
-					{:else}
-						<button type="button" class="text-sm text-red-600 hover:underline" onclick={() => (confirmDelete = true)}>
-							Supprimer cette formation
-						</button>
-					{/if}
+				{#if confirmDelete}
+					<span class="flex items-center gap-2">
+						<span class="text-sm text-red-700">Confirmer ?</span>
+						<button type="submit" formaction="?/delete" class="btn-danger text-xs">Oui, supprimer</button>
+						<button type="button" class="btn-ghost text-xs" onclick={() => (confirmDelete = false)}>Non</button>
+					</span>
 				{:else}
-					<span></span>
+					<button type="button" class="text-sm text-red-600 hover:underline" onclick={() => (confirmDelete = true)}>
+						Supprimer cette formation
+					</button>
 				{/if}
 				<button type="submit" class="btn-primary" disabled={loading}>
 					{loading ? 'Enregistrement...' : 'Enregistrer'}
@@ -173,19 +169,19 @@
 									{reg.firstname} {reg.lastname}
 								</a>
 								<p class="text-xs text-primary/40">
-									{reg.role || 'participant'}
+									{attendanceRoleLabel(reg.role || 'participant')}
 									{#if reg.email}· {reg.email}{/if}
 									{#if reg.phoneMobile}· {reg.phoneMobile}{/if}
 								</p>
 							</div>
-							{#if data.permissions.recordRepairs}<form method="POST" action="?/unregister" use:enhance>
+							<form method="POST" action="?/unregister" use:enhance>
 								<input type="hidden" name="attendanceId" value={reg.id} />
 								<button type="submit" class="text-primary/30 hover:text-red-500 p-1" aria-label="Désinscrire {reg.firstname} {reg.lastname}">
 									<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
 										<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
 									</svg>
 								</button>
-							</form>{/if}
+							</form>
 						</li>
 					{/each}
 				</ul>
@@ -196,7 +192,7 @@
 
 		<!-- Ajouter un inscrit -->
 		<div class="space-y-4">
-			{#if data.permissions.recordRepairs}<form
+			<form
 				method="POST"
 				action="?/register"
 				use:enhance={() => {
@@ -224,8 +220,9 @@
 					<div>
 						<label for="register-role" class="label">Rôle</label>
 						<select id="register-role" name="role" class="input">
-							<option value="participant">Participant</option>
-							<option value="formateur">Formateur / assistant</option>
+							{#each trainingRoles as role}
+								<option value={role.value}>{role.label}</option>
+							{/each}
 						</select>
 					</div>
 					<button type="submit" class="btn-primary w-full text-sm" disabled={loading}>
@@ -234,7 +231,7 @@
 				{:else}
 					<p class="text-sm text-primary/40">Tous les membres actifs sont déjà inscrits.</p>
 				{/if}
-			</form>{/if}
+			</form>
 		</div>
 	</div>
 </div>

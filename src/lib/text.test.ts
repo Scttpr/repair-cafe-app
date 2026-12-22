@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normName, levenshtein } from './text';
+import { normName, levenshtein, escapeLike } from './text';
 
 describe('normName', () => {
 	it('met en minuscules', () => {
@@ -72,5 +72,14 @@ describe('levenshtein', () => {
 		expect(levenshtein('jeandupont@e2e.test', 'jean.dupont@e2e.test')).toBe(1);
 		// deux emails sans rapport restent lointains
 		expect(levenshtein('jean@example.fr', 'marie@exemple.org')).toBeGreaterThan(2);
+	});
+});
+
+describe('escapeLike', () => {
+	it('échappe %, _ et \\', () => {
+		expect(escapeLike('100%_a\\b')).toBe('100\\%\\_a\\\\b');
+	});
+	it('laisse le texte ordinaire intact', () => {
+		expect(escapeLike('Jean Dupont')).toBe('Jean Dupont');
 	});
 });

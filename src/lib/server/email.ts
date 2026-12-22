@@ -3,21 +3,14 @@ import { dev } from '$app/environment';
 import { renderMagicLinkEmail } from './emails/magic-link';
 import { renderCerfaReceiptEmail } from './emails/cerfa-receipt';
 import {
-	renderSessionConfirmationEmail,
-	type SessionConfirmationEmailData
-} from './emails/session-confirmation';
-import {
 	renderMembershipReminderEmail,
 	type MembershipReminderEmailData
 } from './emails/membership-reminder';
+import { config } from './config';
 import { getAssocSettings, type CerfaData } from './cerfa';
 
-const SMTP_HOST = process.env.SMTP_HOST || 'localhost';
-const SMTP_PORT = parseInt(process.env.SMTP_PORT || '1025', 10);
-const SMTP_USER = process.env.SMTP_USER || '';
-const SMTP_PASS = process.env.SMTP_PASS || '';
-const SMTP_FROM = process.env.SMTP_FROM || 'noreply@repaircafe.local';
-const APP_URL = process.env.APP_URL || 'http://localhost:3000';
+const { host: SMTP_HOST, port: SMTP_PORT, user: SMTP_USER, pass: SMTP_PASS, from: SMTP_FROM } = config.smtp;
+const APP_URL = config.appUrl;
 
 const transporter = nodemailer.createTransport({
 	host: SMTP_HOST,
@@ -46,21 +39,6 @@ export async function sendMagicLinkEmail(
 		subject,
 		text,
 		html
-	});
-}
-
-export async function sendSessionConfirmationEmail(
-	email: string,
-	data: Omit<SessionConfirmationEmailData, 'assocName'>
-): Promise<void> {
-	const settings = await getAssocSettings();
-	const rendered = renderSessionConfirmationEmail({ ...data, assocName: settings.name });
-	await transporter.sendMail({
-		from: { name: settings.name, address: SMTP_FROM },
-		to: email,
-		subject: rendered.subject,
-		text: rendered.text,
-		html: rendered.html
 	});
 }
 

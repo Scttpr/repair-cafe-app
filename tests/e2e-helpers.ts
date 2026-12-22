@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import postgres from 'postgres';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 const connectionString =
 	process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/repaircafe';
@@ -51,6 +51,9 @@ export function writeE2eAdminEmail(email: string): void {
 	mkdirSync(join(process.cwd(), 'test-results'), { recursive: true });
 	writeFileSync(ADMIN_EMAIL_FILE, email);
 }
+
+/** Préfixe des labels des séances créées par les tests e2e (nettoyées au teardown). */
+export const E2E_WORKFLOW_PREFIX = 'E2E workflow';
 
 /** Label marqueur de la séance jetable créée par le setup e2e. */
 export const E2E_SESSION_LABEL = 'E2E — séance jetable (setup auto)';
@@ -114,14 +117,25 @@ export async function createE2eSession(): Promise<void> {
 	});
 }
 
-/** Crée l'admin éphémère de ce run (email unique pour éviter le rate limiting). */
+/**
+ * Crée l'admin éphémère de ce run (email unique pour éviter le rate limiting) :
+ * un compte n'existe que lié à une fiche membre du bureau active.
+ */
 export async function createE2eAdmin(email: string): Promise<void> {
 	await withDb(
 		(sql) =>
 			sql`
-				insert into users (email, name, role, active)
-				values (${email}, 'E2E Admin', 'admin', true)
-				on conflict (email) do update set role = 'admin', active = true
+				with fiche as (
+					insert into members (firstname, lastname, email, role, status)
+					values ('E2E', 'ADMIN', ${email}, 'board', 'active')
+					on conflict (lower(email)) do update
+						set role = 'board', status = 'active', deleted_at = null
+					returning id
+				)
+				insert into users (email, name, member_id, active)
+				select ${email}, 'E2E Admin', fiche.id, true from fiche
+				on conflict (lower(email)) do update
+					set active = true, member_id = excluded.member_id
 			`
 	);
 }
@@ -136,9 +150,10 @@ export async function cleanupE2eData(): Promise<void> {
 	await withDb(async (sql) => {
 		const auditTable = await sql`select to_regclass('public.audit_logs') as t`;
 		if (auditTable[0]?.t) {
-			await sql`delete from audit_logs where actor_user_id in (select id from users where email like 'e2e-admin-%@e2e.test')`;
+			await sql`delete from audit_logs where actor_user_id in (select id from users where email like '%@e2e.test')`;
 		}
-		await sql`delete from users where email like 'e2e-admin-%@e2e.test'`;
+		// Comptes éphémères (admins de run + comptes créés par les tests e2e).
+		await sql`delete from users where email like '%@e2e.test'`;
 
 		// Demandes d'accueil e2e (workflow d'accueil par jeton) : leur FK vers
 		// members est en RESTRICT, il faut les purger avant de supprimer les
@@ -158,6 +173,8 @@ export async function cleanupE2eData(): Promise<void> {
 				))`;
 		}
 
+		// Dons saisis sans fiche membre (donateur identifié par son seul email).
+		await sql`delete from donations where donor_email like '%@e2e.test'`;
 		const members = await sql`select id from members where email like '%@e2e.test'`;
 		const ids = members.map((m) => m.id as number);
 		if (ids.length > 0) {
@@ -167,6 +184,13 @@ export async function cleanupE2eData(): Promise<void> {
 			await sql`delete from memberships where member_id in ${sql(ids)}`;
 			await sql`delete from members where id in ${sql(ids)}`;
 		}
+
+		// Séances créées par les tests e2e (label « E2E workflow … »), avec leurs
+		// tables et présences (cascade) ; réparations rattachées déjà supprimées.
+		if (notificationTable[0]?.t) {
+			await sql`delete from notification_logs where entity_type = 'session' and entity_id in (select id::text from sessions where label like ${E2E_WORKFLOW_PREFIX + '%'})`;
+		}
+		await sql`delete from sessions where label like ${E2E_WORKFLOW_PREFIX + '%'}`;
 
 		// Séance jetable du setup (label marqueur), supprimée en dernier une
 		// fois les réparations/présences e2e qui y sont rattachées parties.
@@ -234,4 +258,57 @@ export async function pollEmail(
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
 	throw new Error(`Aucun email « ${subjectPart} » reçu pour ${recipient} dans Mailpit`);
+}
+
+/**
+ * Crée un admin éphémère propre au test (email unique : pas de rate limiting
+ * partagé) et le connecte par magic link, bouton de confirmation compris.
+ */
+export async function loginAsNewAdmin(page: Page, label: string): Promise<string> {
+	const email = `e2e-admin-${label}-${Date.now()}@e2e.test`;
+	await createE2eAdmin(email);
+	await gotoHydrated(page, '/login');
+	await page.fill('input[name="email"]', email);
+	await page.click('button[type="submit"]');
+	await expect(page.getByRole('heading', { name: 'Vérifiez votre boîte mail' })).toBeVisible();
+	const token = await pollMagicLinkToken(email);
+	await gotoHydrated(page, `/auth/verify?token=${token}`);
+	await page.getByRole('button', { name: 'Me connecter' }).click();
+	await expect(page.getByRole('heading', { name: 'Tableau de bord' })).toBeVisible();
+	return email;
+}
+
+/**
+ * Garantit que les informations d'association exigées pour émettre un reçu
+ * fiscal sont renseignées (raison sociale, adresse, SIRET) ; ne complète que
+ * les valeurs vides. Retourne la fonction qui restaure l'état initial.
+ */
+export async function ensureCerfaAssocSettings(): Promise<() => Promise<void>> {
+	const defaults: Record<string, string> = {
+		assoc_legal_name: 'Association E2E',
+		assoc_address: '1 rue de la Réparation',
+		assoc_zip: '75001',
+		assoc_town: 'Paris',
+		assoc_siret: '12345678901234'
+	};
+	const keys = Object.keys(defaults);
+	const before = await withDb((sql) => sql`select key, value from settings where key in ${sql(keys)}`);
+	const initial = new Map(before.map((r) => [r.key as string, r.value as string | null]));
+	await withDb(async (sql) => {
+		for (const key of keys) {
+			if ((initial.get(key) ?? '').trim()) continue;
+			await sql`
+				insert into settings (key, value) values (${key}, ${defaults[key]})
+				on conflict (key) do update set value = excluded.value
+			`;
+		}
+	});
+	return async () => {
+		await withDb(async (sql) => {
+			for (const key of keys) {
+				if (!initial.has(key)) await sql`delete from settings where key = ${key}`;
+				else await sql`update settings set value = ${initial.get(key) ?? null} where key = ${key}`;
+			}
+		});
+	};
 }

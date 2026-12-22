@@ -2,11 +2,11 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { and, eq, asc, isNull, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
-import { authorize } from '$lib/server/guards';
-import { canDelete, canModerateSessions, canRecordRepairs } from '$lib/server/roles';
+import { assertAuthorized, authorize } from '$lib/server/guards';
 import { recordRepair, removeRepair } from '$lib/server/services/repairs';
 import { registerAttendance, unregisterAttendance } from '$lib/server/services/attendances';
 import { BusinessRuleError } from '$lib/server/services/errors';
+import { createDefaultTables } from '$lib/server/services/session-tables';
 import { recordAuditLog } from '$lib/server/audit';
 import {
 	attendanceSchema,
@@ -50,7 +50,8 @@ async function requireSessionTable(tableId: number, sessionId: number) {
 	return table;
 }
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, locals }) => {
+	assertAuthorized(locals.user);
 	const sessionId = parseSessionId(params.id);
 	if (isNaN(sessionId)) error(404, 'Séance introuvable');
 
@@ -145,7 +146,7 @@ export const load: PageServerLoad = async ({ params }) => {
 
 export const actions: Actions = {
 	update: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 		const sessionId = parseSessionId(params.id);
 		await requireRepairSession(sessionId);
@@ -185,7 +186,7 @@ export const actions: Actions = {
 	},
 
 	delete: async ({ params, locals }) => {
-		const denied = authorize(locals.user, canDelete, 'Seul un admin peut supprimer une séance');
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 		const sessionId = parseSessionId(params.id);
 		await requireRepairSession(sessionId);
@@ -219,7 +220,7 @@ export const actions: Actions = {
 	},
 
 	addRepair: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -267,7 +268,7 @@ export const actions: Actions = {
 	},
 
 	addAttendance: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -296,7 +297,7 @@ export const actions: Actions = {
 	},
 
 	removeAttendance: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -317,7 +318,7 @@ export const actions: Actions = {
 	},
 
 	deleteRepair: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canModerateSessions);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -342,7 +343,7 @@ export const actions: Actions = {
 	// -------------------------------------------------------------------------
 
 	addTable: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -368,8 +369,27 @@ export const actions: Actions = {
 		return { success: true, tableAdded: true };
 	},
 
+	/** Crée « Table 1 » … « Table N » ; les noms déjà présents ne sont pas recréés. */
+	createDefaultTables: async ({ request, params, locals }) => {
+		const denied = authorize(locals.user);
+		if (denied) return denied;
+
+		const sessionId = parseSessionId(params.id);
+		await requireRepairSession(sessionId);
+		const formData = await request.formData();
+		const count = Number(formData.get('count')?.toString() || '');
+
+		try {
+			const created = await createDefaultTables(sessionId, count, locals.user!);
+			return { success: true, tablesCreated: created.length };
+		} catch (cause) {
+			if (cause instanceof BusinessRuleError) return fail(cause.status, { error: cause.message });
+			throw cause;
+		}
+	},
+
 	deleteTable: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canModerateSessions);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -395,7 +415,7 @@ export const actions: Actions = {
 	},
 
 	assignTable: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);
@@ -438,7 +458,7 @@ export const actions: Actions = {
 	},
 
 	assignRepairToTable: async ({ request, params, locals }) => {
-		const denied = authorize(locals.user, canRecordRepairs);
+		const denied = authorize(locals.user);
 		if (denied) return denied;
 
 		const sessionId = parseSessionId(params.id);

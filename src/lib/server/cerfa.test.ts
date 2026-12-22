@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { buildCerfaData, generateCerfaPdf, type CerfaData, type AssocSettings } from './cerfa';
+import {
+	buildCerfaData,
+	generateCerfaPdf,
+	resolveIssuedAt,
+	DEFAULT_ASSOC_OBJECT,
+	type CerfaData,
+	type AssocSettings
+} from './cerfa';
 import type { donations } from '$lib/server/db/schema';
 
 // Fabrique un don factice pour les tests
@@ -20,7 +27,8 @@ function makeDonation(overrides: Partial<typeof donations.$inferSelect> = {}): t
 		cerfaYear: null,
 		cerfaGeneratedAt: null,
 		cerfaSnapshot: null,
-		cerfaPdfPath: null,
+		cancelledAt: null,
+		cancellationReason: null,
 		notes: null,
 		createdAt: new Date(),
 		...overrides
@@ -37,9 +45,37 @@ function makeSettings(overrides: Partial<AssocSettings> = {}): AssocSettings {
 		siret: '12345678901234',
 		rna: 'W691234567',
 		email: 'contact@repaircafe-lyon.fr',
+		object: 'réparation solidaire',
 		...overrides
 	};
 }
+
+describe('buildCerfaData : émission et objet', () => {
+	it('enregistre la date d’émission fournie, distincte de la date du don', () => {
+		const { data } = buildCerfaData(makeDonation(), makeSettings(), 1, '2026-12-22');
+		expect(data.issuedAt).toBe('2026-12-22');
+		expect(data.donationDate).toBe('2026-06-15');
+	});
+
+	it('reprend l’objet configuré, avec repli sur la valeur par défaut', () => {
+		expect(buildCerfaData(makeDonation(), makeSettings(), 1).data.assocObject).toBe(
+			'réparation solidaire'
+		);
+		const { data } = buildCerfaData(makeDonation(), makeSettings({ object: '' }), 1);
+		expect(data.assocObject).toBe(DEFAULT_ASSOC_OBJECT);
+	});
+});
+
+describe('resolveIssuedAt', () => {
+	it('privilégie issuedAt, puis la date de génération, puis la date du don', () => {
+		const generated = new Date('2026-08-01T10:00:00Z');
+		expect(resolveIssuedAt({ issuedAt: '2026-12-22', donationDate: '2026-06-15' }, generated)).toBe(
+			'2026-12-22'
+		);
+		expect(resolveIssuedAt({ donationDate: '2026-06-15' }, generated)).toBe('2026-08-01');
+		expect(resolveIssuedAt({ donationDate: '2026-06-15' }, null)).toBe('2026-06-15');
+	});
+});
 
 describe('buildCerfaData', () => {
 	it('mappe correctement les champs association', () => {

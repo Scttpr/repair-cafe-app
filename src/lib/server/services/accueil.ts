@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { db, withTransaction, type DbOrTx } from '$lib/server/db';
 import * as schema from '$lib/server/db/schema';
 import { addMonths, todayStr } from '$lib/dates';
@@ -7,12 +7,6 @@ import type { AccueilInput, ArrivalValidationInput } from '$lib/validation';
 import { hashOpaqueToken } from '$lib/server/tokens';
 import { createArrivalToken } from '$lib/server/arrival-tokens';
 import { recordAuditLog } from '$lib/server/audit';
-import {
-	canManageFinances,
-	canManageMembers,
-	canRecordRepairs,
-	type Role
-} from '$lib/server/roles';
 import { findMemberByEmail, getMembershipEnd } from './members';
 import { getSetting } from './settings';
 import { recordMembership } from './memberships';
@@ -20,8 +14,22 @@ import { recordRepair } from './repairs';
 import { BusinessRuleError } from './errors';
 
 const ARRIVAL_TTL_MS = 24 * 60 * 60 * 1000;
+/** Fenêtre d'affichage des demandes clôturées dans la liste admin. */
+const RECENT_ARRIVALS_DAYS = 7;
 
-export interface CreatedArrivalRequest {
+/**
+ * Désigne une demande d'accueil : par token (QR scanné, jamais stocké en clair)
+ * ou par identifiant (liste admin). Une chaîne seule est un token.
+ */
+export type ArrivalRef = string | { token: string } | { id: number };
+
+function arrivalRefCondition(ref: ArrivalRef) {
+	if (typeof ref === 'string') return eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(ref));
+	if ('token' in ref) return eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(ref.token));
+	return eq(schema.arrivalRequests.id, ref.id);
+}
+
+interface CreatedArrivalRequest {
 	ok: true;
 	requestId: number;
 	token: string;
@@ -30,7 +38,7 @@ export interface CreatedArrivalRequest {
 	duplicate: boolean;
 }
 
-export type CreateArrivalResult =
+type CreateArrivalResult =
 	| CreatedArrivalRequest
 	| { ok: false; error: string; status: number };
 
@@ -40,7 +48,7 @@ export type CreateArrivalResult =
  * l'énumération de membres ; l'accueil vérifie l'identité de vive voix lors
  * du scan du QR.
  */
-export type AccueilEmailLookup = { status: 'new' } | { status: 'known'; cotisationAjour: boolean };
+type AccueilEmailLookup = { status: 'new' } | { status: 'known'; cotisationAjour: boolean };
 
 export async function lookupArrivalEmail(
 	email: string,
@@ -147,9 +155,6 @@ export async function createArrivalRequest(
 						: null,
 					donAmount: data.donAmount?.toString() ?? null,
 					donPaymentMethod: data.donAmount ? (data.donPaymentMethod ?? null) : null,
-					donAddress: data.donAddress ?? null,
-					donZip: data.donZip ?? null,
-					donTown: data.donTown ?? null,
 					objectDescription: data.objectDescription,
 					category: data.category ?? null,
 					breakageDescription: data.breakageDescription ?? null,
@@ -192,15 +197,18 @@ export async function createArrivalRequest(
 	}
 }
 
-/** Réservé aux routes admin : le token brut n'est jamais stocké en base. */
-export async function getArrivalRequestByToken(
-	token: string,
+/**
+ * Réservé aux routes admin : le token brut n'est jamais stocké en base.
+ * Une demande périmée encore « pending » est marquée expirée au passage.
+ */
+export async function getArrivalRequest(
+	ref: ArrivalRef,
 	database: DbOrTx = db
 ): Promise<typeof schema.arrivalRequests.$inferSelect | null> {
 	const [request] = await database
 		.select()
 		.from(schema.arrivalRequests)
-		.where(eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(token)))
+		.where(arrivalRefCondition(ref))
 		.limit(1);
 	if (!request) return null;
 
@@ -219,15 +227,51 @@ export async function getArrivalRequestByToken(
 	return request;
 }
 
+export function getArrivalRequestByToken(token: string, database: DbOrTx = db) {
+	return getArrivalRequest({ token }, database);
+}
+
+/**
+ * Liste admin : demandes en attente non expirées (les plus anciennes d'abord,
+ * ce sont celles qui attendent depuis le plus longtemps), puis demandes
+ * clôturées (validées, refusées, expirées) des derniers jours, récentes d'abord.
+ */
+export async function listArrivalRequests(database: DbOrTx = db) {
+	await expirePendingArrivalRequests(database);
+	const columns = {
+		id: schema.arrivalRequests.id,
+		status: schema.arrivalRequests.status,
+		firstname: schema.arrivalRequests.firstname,
+		lastname: schema.arrivalRequests.lastname,
+		objectDescription: schema.arrivalRequests.objectDescription,
+		createdAt: schema.arrivalRequests.createdAt,
+		updatedAt: schema.arrivalRequests.updatedAt,
+		expiresAt: schema.arrivalRequests.expiresAt
+	};
+	const pending = await database
+		.select(columns)
+		.from(schema.arrivalRequests)
+		.where(eq(schema.arrivalRequests.status, 'pending'))
+		.orderBy(asc(schema.arrivalRequests.createdAt));
+	const recent = await database
+		.select(columns)
+		.from(schema.arrivalRequests)
+		.where(
+			and(
+				ne(schema.arrivalRequests.status, 'pending'),
+				gte(schema.arrivalRequests.updatedAt, new Date(Date.now() - RECENT_ARRIVALS_DAYS * 86_400_000))
+			)
+		)
+		.orderBy(desc(schema.arrivalRequests.updatedAt));
+	return { pending, recent };
+}
+
 /**
  * Données sérialisables pour la page de validation. La ligne DB complète ne
- * doit jamais être retournée au navigateur : elle contient le hash du token,
- * l'identifiant client et des déclarations financières réservées au trésorier.
+ * doit jamais être retournée au navigateur : elle contient le hash du token
+ * et l'identifiant client.
  */
-export function presentArrivalRequest(
-	request: typeof schema.arrivalRequests.$inferSelect,
-	includeFinances: boolean
-) {
+export function presentArrivalRequest(request: typeof schema.arrivalRequests.$inferSelect) {
 	return {
 		id: request.id,
 		status: request.status,
@@ -250,17 +294,17 @@ export function presentArrivalRequest(
 		memberId: request.memberId,
 		repairId: request.repairId,
 		tableId: request.tableId,
-		cotisationAmount: includeFinances ? request.cotisationAmount : null,
-		cotisationPaymentMethod: includeFinances ? request.cotisationPaymentMethod : null,
-		donAmount: includeFinances ? request.donAmount : null,
-		donPaymentMethod: includeFinances ? request.donPaymentMethod : null,
-		donAddress: includeFinances ? request.donAddress : null,
-		donZip: includeFinances ? request.donZip : null,
-		donTown: includeFinances ? request.donTown : null
+		cotisationAmount: request.cotisationAmount,
+		cotisationPaymentMethod: request.cotisationPaymentMethod,
+		donAmount: request.donAmount,
+		donPaymentMethod: request.donPaymentMethod,
+		donAddress: request.donAddress,
+		donZip: request.donZip,
+		donTown: request.donTown
 	};
 }
 
-export type ValidateArrivalResult =
+type ValidateArrivalResult =
 	| {
 			ok: true;
 			requestId: number;
@@ -275,9 +319,9 @@ export type ValidateArrivalResult =
 	  }
 	| { ok: false; error: string; status: number };
 
+/** Utilisateur authentifié qui valide ou refuse l'accueil (tout compte a tous les droits). */
 interface ArrivalActor {
 	id: number;
-	role: Role;
 }
 
 /** Verrouille la fiche correspondante et refuse les doublons d'email insensibles à la casse. */
@@ -300,18 +344,9 @@ async function lockMemberByEmail(
 	return rows[0] ?? null;
 }
 
-function assertFinancialPermission(actor: ArrivalActor): void {
-	if (!canManageFinances(actor.role)) {
-		throw new BusinessRuleError(
-			'Un trésorier ou un administrateur doit confirmer les cotisations et les dons',
-			403
-		);
-	}
-}
-
 /** Valide le profil et oriente le visiteur, atomiquement, après scan authentifié. */
 export async function validateArrivalRequest(
-	token: string,
+	ref: ArrivalRef,
 	input: ArrivalValidationInput,
 	actor: ArrivalActor,
 	database: DbOrTx = db
@@ -319,13 +354,10 @@ export async function validateArrivalRequest(
 	const isOwnTransaction = database === db;
 	try {
 		return await withTransaction(database, async (tx): Promise<ValidateArrivalResult> => {
-			if (!canRecordRepairs(actor.role)) {
-				throw new BusinessRuleError('Droits insuffisants pour valider un accueil', 403);
-			}
 			const [request] = await tx
 				.select()
 				.from(schema.arrivalRequests)
-				.where(eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(token)))
+				.where(arrivalRefCondition(ref))
 				.limit(1)
 				.for('update');
 			if (!request) throw new BusinessRuleError('Demande introuvable', 404);
@@ -334,21 +366,6 @@ export async function validateArrivalRequest(
 			}
 			if (request.expiresAt.getTime() <= Date.now()) {
 				throw new BusinessRuleError('Cette demande a expiré', 410);
-			}
-
-			// Une déclaration publique n'est jamais une autorisation de paiement :
-			// même si le staff efface le montant, une opération déclarée reste soumise
-			// à la validation d'un trésorier ou d'un administrateur.
-			if (
-				Boolean(
-					request.cotisationAmount ||
-						request.donAmount ||
-						input.cotisationAmount ||
-						input.donAmount
-				) &&
-				!canManageFinances(actor.role)
-			) {
-				assertFinancialPermission(actor);
 			}
 
 			const [session] = await tx
@@ -386,12 +403,6 @@ export async function validateArrivalRequest(
 				);
 			}
 			const existing = declaredMember ?? correctedMember;
-			if (existing?.deletedAt && !canManageMembers(actor.role)) {
-				throw new BusinessRuleError(
-					'Cette fiche membre est archivée. Un trésorier ou un administrateur doit la réactiver.',
-					409
-				);
-			}
 
 			let memberId: number;
 			if (existing) {
@@ -443,9 +454,6 @@ export async function validateArrivalRequest(
 				? await getMembershipEnd(memberId, existing.membershipEndsAt, tx)
 				: null;
 			const cotisationNeeded = currentEnd === null || currentEnd < today;
-			if (cotisationNeeded && !canManageFinances(actor.role)) {
-				assertFinancialPermission(actor);
-			}
 			if (cotisationNeeded && !input.cotisationAmount) {
 				throw new BusinessRuleError(
 					'Confirmez le montant de la cotisation encaissée avant de valider ce profil',
@@ -577,7 +585,7 @@ export async function validateArrivalRequest(
 }
 
 export async function rejectArrivalRequest(
-	token: string,
+	ref: ArrivalRef,
 	reason: string,
 	actor: ArrivalActor,
 	database: DbOrTx = db
@@ -585,13 +593,10 @@ export async function rejectArrivalRequest(
 	const isOwnTransaction = database === db;
 	try {
 		return await withTransaction(database, async (tx) => {
-			if (!canRecordRepairs(actor.role)) {
-				throw new BusinessRuleError('Droits insuffisants', 403);
-			}
 			const [request] = await tx
 				.select()
 				.from(schema.arrivalRequests)
-				.where(eq(schema.arrivalRequests.tokenHash, hashOpaqueToken(token)))
+				.where(arrivalRefCondition(ref))
 				.limit(1)
 				.for('update');
 			if (!request) throw new BusinessRuleError('Demande introuvable', 404);
