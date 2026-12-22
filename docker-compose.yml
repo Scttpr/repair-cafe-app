@@ -52,7 +52,10 @@ services:
       target: production
     # APP_IMAGE permet de déployer une image pré-construite (registry) au
     # lieu de builder sur l'hôte — voir .env.example et la CI GitHub Actions.
-    image: ${APP_IMAGE:-repair-cafe-app:local}
+    # Sans registry, IMAGE_NAME sépare les images de deux stacks sur un même
+    # hôte (ex. instance locale et dev) : sinon un build de l'une remplace
+    # l'image de l'autre.
+    image: ${APP_IMAGE:-${IMAGE_NAME:-repair-cafe-app}:local}
     init: true
     environment: *app-environment
     depends_on:
@@ -86,7 +89,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: full
-    image: ${TOOLS_IMAGE:-repair-cafe-app:full}
+    image: ${TOOLS_IMAGE:-${IMAGE_NAME:-repair-cafe-app}:full}
     command: npm run db:migrate
     environment: *app-environment
     depends_on:

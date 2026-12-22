@@ -9,6 +9,11 @@ et le projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- **Instance locale** sur un poste de développement (section du README) :
+  unités systemd utilisateur `deploy/user/` (démarrage et sauvegarde
+  quotidienne avec rattrapage), variables `IMAGE_NAME`, `CADDY_BIND`,
+  `MAILPIT_SMTP_PORT` / `MAILPIT_UI_PORT`
+
 - **Anonymisation des fiches archivées** depuis plus de 3 ans (tâche planifiée
   `anonymizeArchivedMembers`) : la fiche reste pour les statistiques, sans
   donnée identifiante ; les dons gardent leur copie fiscale du donateur
@@ -162,6 +167,12 @@ et le projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Sécurité
 
+- Sauvegardes créées en 600 (données personnelles) ; ports de dev (app,
+  PostgreSQL, Mailpit) liés à 127.0.0.1 au lieu de toutes les interfaces
+- Images de dev (`:dev`) et de production distinctes : un build de l'une ne
+  remplace plus l'autre (migrations de dev appliquées par erreur à une autre
+  stack)
+
 - Login anti-énumération : la recherche du compte, la création du magic link et
   l'envoi de l'email se font en tâche de fond après le rate limiting ; la
   réponse est identique et en temps quasi constant que le compte existe ou non
@@ -227,6 +238,12 @@ Première version publique open source.
   depuis les paramètres
 
 ### Sécurité
+
+- Sauvegardes créées en 600 (données personnelles) ; ports de dev (app,
+  PostgreSQL, Mailpit) liés à 127.0.0.1 au lieu de toutes les interfaces
+- Images de dev (`:dev`) et de production distinctes : un build de l'une ne
+  remplace plus l'autre (migrations de dev appliquées par erreur à une autre
+  stack)
 
 - Audit pré-publication : aucun secret ni donnée personnelle dans le dépôt
   (l'historique git est neuf, l'ancien historique contenait des documents

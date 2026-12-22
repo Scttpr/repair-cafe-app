@@ -8,6 +8,8 @@
 
 services:
   app:
+    # Nom propre à la cible dev : ne remplace pas l'image de production.
+    image: ${IMAGE_NAME:-repair-cafe-app}:dev
     build:
       target: dev
     ports:

@@ -484,6 +484,9 @@ Pour signaler une vulnérabilité, voir [SECURITY.md](SECURITY.md).
 | `XFF_DEPTH` | `1` | Nombre de sauts proxy de confiance ; évite d'utiliser l'IP de Caddy pour le rate limiting |
 | `CADDY_HTTP_PORT` / `CADDY_HTTPS_PORT` | `80` / `443` | Ports publiés par Caddy (8080/8443 sous Podman rootless) |
 | `APP_IMAGE` / `TOOLS_IMAGE` | — | Images pré-construites depuis un registry (GHCR via la CI) au lieu de builder sur l'hôte — renseigner les deux |
+| `IMAGE_NAME` | `repair-cafe-app` | Nom des images construites localement ; à changer quand deux stacks partagent l'hôte (instance locale + dev) |
+| `CADDY_BIND` | `0.0.0.0` | Adresse d'écoute de Caddy ; `127.0.0.1` pour une instance locale |
+| `MAILPIT_SMTP_PORT` / `MAILPIT_UI_PORT` | `1025` / `8025` | Ports publiés par Mailpit (profil dev) |
 | `SMTP_HOST` | — (`localhost` hors production) | Serveur SMTP sortant. **Obligatoire en production** : l'app refuse de démarrer sans (en dev Docker, `docker-compose.dev.yml` fixe `mailpit`) |
 | `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | `1025` / — / — | Port et identifiants SMTP |
 | `SMTP_FROM` | `noreply@repaircafe.local` | Adresse expéditrice |
@@ -584,6 +587,29 @@ endroit sûr, hors du VPS.
 - Brancher une supervision externe (ex. Uptime Kuma) sur
   `https://<domaine>/healthz`.
 - Logs : `docker compose logs -f app` (rotation json-file 10 Mo × 3).
+
+### Instance locale (poste personnel, sans VPS)
+
+Pour faire tourner l'instance réelle sur un poste qui sert aussi au
+développement, ne jamais mettre les vraies données dans la stack de dev
+(code en cours, migrations en écriture, tests e2e qui écrivent en base) :
+
+- un **clone séparé**, figé sur un tag : `git worktree add --detach
+  ../repair-cafe-instance <tag>`. Le nom du dossier devient le nom du projet
+  Compose : volumes, réseau et conteneurs sont distincts de ceux de la stack
+  de dev ;
+- un `.env` propre à l'instance : `POSTGRES_PASSWORD` fort,
+  `NODE_ENV=production`, `IMAGE_NAME=repair-cafe-instance` (images
+  distinctes de celles de dev), `CADDY_BIND=127.0.0.1` et ports 8080/8443,
+  `BACKUP_DIR` hors du dépôt. Pour un Mailpit dédié en attendant un vrai
+  SMTP : `COMPOSE_PROFILES=dev`, `SMTP_HOST=mailpit`, `MAILPIT_SMTP_PORT` /
+  `MAILPIT_UI_PORT` différents de ceux de dev ;
+- démarrage et sauvegarde quotidienne via des unités systemd **utilisateur**
+  (Podman rootless) : `deploy/user/` — voir l'en-tête de
+  `repair-cafe-instance.service` pour l'installation. Le timer rattrape la
+  sauvegarde manquée si le poste était éteint (`Persistent=true`) ;
+- mise à jour : `git checkout --detach <nouveau tag>` dans le clone de
+  l'instance, puis `./scripts/deploy.sh` (sauvegarde avant migration).
 
 ## Contribuer
 

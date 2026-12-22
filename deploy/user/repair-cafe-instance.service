@@ -1,0 +1,25 @@
+[Unit]
+Description=Repair Café — instance locale (docker compose, utilisateur)
+
+# Variante utilisateur (Podman rootless, poste personnel) de
+# deploy/repair-cafe.service. Démarre la stack à l'ouverture de session
+# (ou au boot avec « loginctl enable-linger »). Adapter WorkingDirectory
+# au chemin du clone de l'instance (%h = dossier personnel).
+# Installation : cp deploy/user/* ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now repair-cafe-instance.service repair-cafe-backup.timer
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=%h/Projects/associations/repair-cafe-instance
+# Les unités utilisateur n'héritent pas du PATH du shell, et systemd ne
+# cherche pas ExecStart dans Environment=PATH : chemin absolu (NixOS ;
+# /usr/bin/docker ailleurs). Le PATH sert au provider docker-compose.
+Environment=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/%u/bin:/run/wrappers/bin:/usr/bin:/bin
+ExecStart=/run/current-system/sw/bin/docker compose up -d
+ExecStop=/run/current-system/sw/bin/docker compose stop
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Sauvegarde PostgreSQL de l'instance locale Repair Café
+# Le dump demande la base démarrée.
+Wants=repair-cafe-instance.service
+After=repair-cafe-instance.service
+
+# Variante utilisateur de deploy/repair-cafe-backup.service, exécutée par
+# repair-cafe-backup.timer. BACKUP_DIR, RETENTION_DAYS et BACKUP_HOOK sont
+# lus dans le .env de l'instance par backup.sh.
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/associations/repair-cafe-instance
+Environment=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/%u/bin:/run/wrappers/bin:/usr/bin:/bin
+ExecStart=%h/Projects/associations/repair-cafe-instance/scripts/backup.sh

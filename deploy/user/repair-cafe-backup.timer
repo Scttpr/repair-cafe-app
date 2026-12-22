@@ -1,0 +1,12 @@
+[Unit]
+Description=Sauvegarde quotidienne de l'instance locale Repair Café
+
+[Timer]
+# Poste personnel souvent éteint la nuit : sauvegarde à midi, et
+# Persistent=true rattrape l'exécution manquée au prochain démarrage.
+OnCalendar=*-*-* 12:30:00
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target
